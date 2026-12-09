@@ -26,11 +26,19 @@
 .PARAMETER NoInstall
     Only download and unpack; do not run install.ps1.
 
+.PARAMETER WithDsh
+    Run setup.ps1 instead of install.ps1: also install the DSH desktop plugins
+    (@momasiku/dsh-pilot, dsh-computer-use-win) and the agent skill, so a DSH
+    agent on this machine can drive the desktop the same way.
+
 .EXAMPLE
     irm https://raw.githubusercontent.com/3090568928-hub/screenops/main/get-screenops.ps1 | iex
 
 .EXAMPLE
     .\get-screenops.ps1 -AddToPath
+
+.EXAMPLE
+    .\get-screenops.ps1 -WithDsh -AddToPath
 #>
 [CmdletBinding()]
 param(
@@ -39,6 +47,7 @@ param(
     [string]$Branch = 'main',
     [string]$Destination,
     [switch]$AddToPath,
+    [switch]$WithDsh,
     [switch]$NoInstall
 )
 
@@ -84,10 +93,18 @@ Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
 Write-Ok "unpacked to $Destination"
 
 if (-not $NoInstall) {
-    $installer = Join-Path $Destination 'install.ps1'
-    if (-not (Test-Path $installer)) { throw "install.ps1 missing from the downloaded archive" }
-    Write-Step "Running install.ps1"
-    & $installer -AddToPath:$AddToPath
+    if ($WithDsh) {
+        $setup = Join-Path $Destination 'setup.ps1'
+        if (-not (Test-Path $setup)) { throw "setup.ps1 missing from the downloaded archive" }
+        Write-Step "Running setup.ps1 (ScreenOps + DSH plugins + skill)"
+        & $setup -AddToPath:$AddToPath
+    }
+    else {
+        $installer = Join-Path $Destination 'install.ps1'
+        if (-not (Test-Path $installer)) { throw "install.ps1 missing from the downloaded archive" }
+        Write-Step "Running install.ps1"
+        & $installer -AddToPath:$AddToPath
+    }
 }
 else {
     Write-Step "Skipping install (-NoInstall)"
