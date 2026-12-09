@@ -1,6 +1,21 @@
 # Changelog
 
+## 1.1.0 — 2026-12-09
+
+新增 `setup.ps1`:一次运行覆盖两条屏幕操作路线。
+
+- 检测并安装 DSH 桌面插件 `@momasiku/dsh-pilot`(提供 `desktop_control` /
+  `desktop_sequence` / `screen_view` / 蓝色操作横幅)与 `dsh-computer-use-win`
+  (提供 wincu 的 26 个工具)到指定 profile,已装则跳过
+- 安装 ScreenOps 模块与 `screenops` 命令
+- 把 `skills/screenops` 拷贝到 `%USERPROFILE%\.dsh\skills`,DSH 重启后即可作为技能加载
+- `-DryRun` 打印计划不改动;`-SkipDsh` / `-SkipScreenOps` / `-NoSkill` 分别跳过
+- 结尾输出逐项状态表(ok / failed / skipped / planned),任一 failed 时退出码为 1
+
+文档:README 增加"方式零:两条路一起装",说明四个步骤与开关。
+
 ## 1.0.0 — 2026-12-09
+
 
 首次发布。
 
