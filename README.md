@@ -39,7 +39,42 @@ screenops ocr -w "记事本" -text          # 把窗口文字读成文本
 
 ## 安装
 
-### 方式一:一条命令(推荐)
+### 方式零:两条路一起装(推荐)
+
+如果你想让目标机既能被 DSH 的 AI 直接操作屏幕(带蓝色横幅、Esc 中断),又能在没有 DSH 的情况下用命令行操作屏幕:
+
+```powershell
+# 下载解压后,在仓库根目录执行
+.\setup.ps1
+```
+
+它会**只装缺的**,已经装过的自动跳过:
+
+| 步骤 | 装什么 | 效果 |
+|---|---|---|
+| 1 | `@momasiku/dsh-pilot` | DSH 里的 `desktop_control` / `desktop_sequence` / `screen_view` + 蓝色操作横幅 |
+| 2 | `dsh-computer-use-win` | DSH 里的 wincu 26 个工具(UIA、OCR、browserTab) |
+| 3 | ScreenOps | 独立 `screenops` 命令,不依赖 DSH |
+| 4 | ScreenOps 技能 | 拷进 `%USERPROFILE%\.dsh\skills`,DSH 可直接加载 |
+
+先看它会做什么,不含任何修改:
+
+```powershell
+.\setup.ps1 -DryRun
+```
+
+只要其中一条路的开关:
+
+```powershell
+.\setup.ps1 -SkipDsh          # 只装 ScreenOps
+.\setup.ps1 -SkipScreenOps    # 只装 DSH 插件
+.\setup.ps1 -NoSkill          # 不碰 DSH 技能目录
+.\setup.ps1 -AddToPath        # 顺带让 screenops 在 cmd.exe 里可用
+```
+
+装完重启 DSH(新插件需要重新加载),然后新开一个 PowerShell 窗口。
+
+### 方式一:一条命令(只装 ScreenOps)
 
 在目标机 PowerShell 里:
 
