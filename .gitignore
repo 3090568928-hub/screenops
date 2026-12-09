@@ -1,0 +1,12 @@
+# scratch output
+dist/
+*.zip
+diag-*.txt
+diag-*.png
+shots/
+*.log
+
+# editor
+.vscode/
+.idea/
+*.swp
