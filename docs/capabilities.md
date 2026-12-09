@@ -1,0 +1,93 @@
+# Capabilities and architecture
+
+## Layers
+
+```
+screenops.cmd / screenops.ps1            command line, argument parsing, -json output
+        │
+ScreenOps.psm1                           17 public functions
+        │
+        ├── ScreenOps.Native   (C#, built at Import-Module time)
+        │     user32: EnumWindows, GetWindowTextW, GetWindowRect,
+        │             IsIconic/IsZoomed/IsWindowVisible, PrintWindow,
+        │             SetWindowPos, ShowWindow, PostMessage(WM_CLOSE),
+        │             SetCursorPos, GetCursorPos, SetProcessDPIAware,
+        │             SendInput, AttachThreadInput, BringWindowToTop
+        │     gdi32 (via System.Drawing): CopyFromScreen, Bitmap.Save
+        │
+        └── ScreenOps.Ui       (C#, wraps UI Automation)
+              AutomationElement.FromHandle, TreeWalker walk, TreeScope.FindAll,
+              InvokePattern, ValuePattern, GetClickablePoint, BoundingRectangle
+
+OCR path:  Bitmap → MemoryStream(PNG) → InMemoryRandomAccessStream → DataWriter
+           → BitmapDecoder → SoftwareBitmap → OcrEngine.RecognizeAsync
+           (WinRT IAsyncOperation bridged to .NET Task via AsTask)
+```
+
+No external process, no COM registration, no install outside the user profile.
+
+## Function inventory
+
+| Function | Layer | Notes |
+|---|---|---|
+| `Get-ScreenShot` | GDI + user32 | full screen / window / region; PNG or JPEG with quality |
+| `Get-ScreenWindow` | user32 | visible top-level windows, filter by title substring |
+| `Get-ScreenControl` | UIA | bounded tree walk, or filtered find by name/type |
+| `Get-ScreenCursor` | user32 | physical pixels |
+| `Get-ScreenOcr` | WinRT | per-line text with screen-absolute rect |
+| `Wait-ScreenWindow` | user32 poll | appears / disappears |
+| `Wait-ScreenText` | OCR poll | appears / disappears |
+| `Set-ScreenCursor` | user32 | absolute move |
+| `Invoke-ScreenClick` | UIA + user32 | invoke → clickable point → rect centre fallback |
+| `Invoke-ScreenDrag` | SendInput | interpolated path, configurable steps |
+| `Invoke-ScreenScroll` | SendInput | wheel notches, horizontal option |
+| `Send-ScreenText` | SendInput | `KEYEVENTF_UNICODE`, CR/LF/TAB as real keys |
+| `Send-ScreenKey` | SendInput | chord parsing, key-down then reverse key-up |
+| `Set-ScreenValue` | UIA | ValuePattern, no keystrokes, no focus change |
+| `Set-ScreenWindowState` | user32 | focus / minimize / maximize / restore / close |
+| `Move-ScreenWindow` | user32 | position and size, no activation |
+| `Test-ScreenOps` | all | nine-layer self check |
+
+## Selection strategy in `Invoke-ScreenClick`
+
+```
+-name given?
+  ├─ try UIA InvokePattern.Invoke()      → Method = "invoke"       (background, no pointer)
+  ├─ else GetClickablePoint()            → Method = "click-point"  (pointer, real move)
+  └─ else BoundingRectangle centre       → Method = "point"
+No name → raw coordinates                → Method = "point"
+```
+
+`invoke` never touches the pointer and never steals focus — prefer it. Some
+apps (Chromium menu items, many Qt widgets) refuse InvokePattern; the fallback is
+automatic, and the returned `Method` tells you which path was used.
+
+## Bounds and limits
+
+| Limit | Value | Where |
+|---|---|---|
+| UIA tree depth | 24 | `Ui.Walk` |
+| UIA nodes returned | `-Max` (default 400, find uses 4000) | function parameter |
+| `Find` results | 200 | `Ui.Find` |
+| Screen capture | whole virtual desktop | `CaptureScreen(0,0,0,0)` |
+| Window capture | window rect, PrintWindow with full content | `CaptureWindow` |
+
+## DPI
+
+`SetProcessDPIAware()` runs at module import. Consequences:
+
+- Coordinates from screenshots, UIA `BoundingRectangle`, and the pointer all agree.
+- On mixed-DPI multi-monitor setups the *virtual screen* is still one coordinate
+  space, but Windows may report stale rectangles for windows moved across monitors.
+  Re-query the window after moving it.
+
+## Security / permission boundaries
+
+ScreenOps runs with the caller's token. It cannot:
+
+- see or drive the secure desktop (UAC consent, Ctrl+Alt+Del, lock screen)
+- send input to a window owned by a higher-integrity process
+- read another user's session
+
+It does not: modify the registry beyond the optional user `Path`, install
+services, or write outside the user profile.
