@@ -1,0 +1,121 @@
+---
+name: screenops
+description: Operate the Windows desktop from PowerShell — capture screens, enumerate windows and UIA controls, click, type, send keys, scroll, drag, OCR, and wait for windows or text. Use on any Windows 10/11 box with only built-in PowerShell 5.1, when you must see or drive a GUI.
+---
+
+# ScreenOps
+
+Zero-dependency Windows GUI control. Everything here works with the system's own
+PowerShell 5.1, UIAutomation, GDI and WinRT OCR.
+
+## Pick the right entry point
+
+| Situation | Use |
+|---|---|
+| Native Win32 / WPF / WinForms / Chromium window | `tree` then `click -name` (UIA, survives layout shifts) |
+| Canvas, game, Electron self-drawn surface, UIA empty | `shot` → read pixels → `click -x/-y` |
+| Need to confirm an action landed | every action returns a result object; follow with `shot` or `ocr` |
+| Waiting for something slow | `wait -window` / `wait -text`, never `Start-Sleep` |
+| Text is on screen but no UIA exposes it | `ocr` |
+
+## The five rules that prevent most failures
+
+1. **Typing goes to the focused control, not to a window.** Always click into the
+   input first: `type -text "..." -w "窗口" -click x,y`.
+2. **Verify focus landed.** `focus` returns the window record; compare
+   `Handle` with the foreground window, or just `shot` afterwards.
+3. **Never trust `tree` indexes across calls.** `Index` is a snapshot ordinal and
+   shifts when the window repaints. Use `-name` or AutomationId in scripts.
+4. **Elevated windows need an elevated shell.** A non-admin process cannot send
+   input to an admin window. Symptom: clicks do nothing, no error.
+5. **Coordinates are physical pixels**, because the module sets DPI awareness at
+   load. If a target machine has mixed per-monitor scaling, normalize scaling first.
+
+## Canonical loop
+
+```powershell
+screenops doctor                                   # 9 checks; all must PASS
+screenops windows -title "目标" -json              # find the window
+screenops tree -w "目标" -max 60                   # inspect controls
+screenops click -name "确定" -w "目标" -json       # act by control name
+screenops shot -w "目标" -o out.png                # verify visually
+screenops ocr -w "目标" -text                      # or verify by text
+```
+
+## Command reference
+
+```
+shot    [-w W] [-o F] [-r x,y,w,h] [-jpg] [-cursor]
+windows [-title T] [-all] [-minimized]
+tree    [-w W] [-name N] [-type Button|Edit|Document|MenuItem|...] [-max N] [-offscreen] [-exact]
+click   [-x X -y Y] | [-name N] | [-index I] [-w W] [-button left|right|middle] [-count N] [-exact] [-noinvoke]
+type    -text T [-w W] [-click x,y] [-delay ms]
+key     -chord "ctrl+s" [-w W]
+scroll  [-x X -y Y] [-notches N] [-h]
+drag    -from x,y -to x,y [-steps N]
+cursor
+ocr     [-w W] [-r x,y,w,h] [-lang en-US|zh-Hans-CN] [-text]
+wait    -window T [-timeout s] [-gone]   |   -text T [-w W] [-timeout s] [-gone]
+focus | min | max | restore | close   -w W
+move    -w W -x X -y Y [-width Wd] [-height Ht]
+set     -name N -value V [-w W]
+value   -name N [-w W]
+doctor  [-quiet]
+skill
+```
+
+`-json` on any command returns parseable output — prefer it when you need to
+branch on results.
+
+## Recipes
+
+**Fill a form**
+```powershell
+screenops focus -w "新建订单"
+screenops click -name "客户名称"
+screenops type -text "华为技术有限公司"
+screenops key -chord tab
+screenops type -text "20261209"
+screenops click -name "提交"
+screenops wait -text "保存成功" -timeout 30
+```
+
+**Click a button found only by OCR**
+```powershell
+$hit = screenops ocr -w "安装程序" -json | ConvertFrom-Json |
+       Where-Object Text -match '下一步' | Select-Object -First 1
+screenops click -x ($hit.X + 10) -y ($hit.Y + 5)
+```
+
+**Batch: snapshot every window**
+```powershell
+screenops windows -json | ConvertFrom-Json | ForEach-Object {
+    screenops shot -hwnd $_.Handle -o "shots\$($_.Process)-$($_.Pid).png"
+}
+```
+
+**Wait for a long install, then confirm visually**
+```powershell
+screenops wait -text "完成" -w "安装向导" -timeout 900
+screenops shot -w "安装向导" -o done.png
+```
+
+## Failure triage
+
+| Symptom | First check |
+|---|---|
+| `No window title matching` | `windows -all`; Chinese titles may use full-width `（）` |
+| `No control named X` | `tree -w W` and copy the exact `Name`, including suffixes like `格式(O)` |
+| click returns ok but nothing happens | target elevated? UAC prompt over it? try `click -x/-y -noinvoke` |
+| typed text missing | focus was not in the edit control; add `-click x,y` |
+| `ocr` empty | region too small, or thin font; enlarge region or upscale the app |
+| coordinates offset | mixed DPI scaling across monitors |
+| `禁止运行脚本` | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or run via `screenops.cmd` |
+| UIA tree is 3 nodes deep and empty | app draws custom UI; fall back to screenshots + coordinates |
+
+## Do not
+
+- Do not `Start-Sleep` where `wait` works.
+- Do not reuse an `Index` from an earlier `tree` call.
+- Do not assume `-Window` focuses the edit field — it focuses the window.
+- Do not run input against the desktop while the user is actively typing elsewhere.
