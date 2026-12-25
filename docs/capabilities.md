@@ -5,15 +5,16 @@
 ```
 screenops.cmd / screenops.ps1            command line, argument parsing, -json output
         │
-ScreenOps.psm1                           17 public functions
+ScreenOps.psm1                           19 public functions
         │
-        ├── ScreenOps.Native   (C#, built at Import-Module time)
+        ├── ScreenOps.Native   (ScreenOpsNative.cs, compiled via Add-Type -Path at Import-Module time)
         │     user32: EnumWindows, GetWindowTextW, GetWindowRect,
         │             IsIconic/IsZoomed/IsWindowVisible, PrintWindow,
         │             SetWindowPos, ShowWindow, PostMessage(WM_CLOSE),
         │             SetCursorPos, GetCursorPos, SetProcessDPIAware,
         │             SendInput, AttachThreadInput, BringWindowToTop
-        │     gdi32 (via System.Drawing): CopyFromScreen, Bitmap.Save
+        │     gdi32 (via System.Drawing): CopyFromScreen, Bitmap.Save,
+        │             RenderGrid (scaled major/minor coordinate overlay)
         │
         └── ScreenOps.Ui       (C#, wraps UI Automation)
               AutomationElement.FromHandle, TreeWalker walk, TreeScope.FindAll,
@@ -31,6 +32,7 @@ No external process, no COM registration, no install outside the user profile.
 | Function | Layer | Notes |
 |---|---|---|
 | `Get-ScreenShot` | GDI + user32 | full screen / window / region; PNG or JPEG with quality |
+| `Get-ScreenShotGrid` | GDI + user32 | downscaled capture with real absolute-coordinate major/minor grid overlay; returns JSON-ready dimensions and scale |
 | `Get-ScreenWindow` | user32 | visible top-level windows, filter by title substring |
 | `Get-ScreenControl` | UIA | bounded tree walk, or filtered find by name/type |
 | `Get-ScreenCursor` | user32 | physical pixels |
@@ -39,8 +41,9 @@ No external process, no COM registration, no install outside the user profile.
 | `Wait-ScreenText` | OCR poll | appears / disappears |
 | `Set-ScreenCursor` | user32 | absolute move |
 | `Invoke-ScreenClick` | UIA + user32 | invoke → clickable point → rect centre fallback |
-| `Invoke-ScreenDrag` | SendInput | interpolated path, configurable steps |
-| `Invoke-ScreenScroll` | SendInput | wheel notches, horizontal option |
+| `Invoke-ScreenDrag` | SendInput | interpolated path, `-X1/-Y1/-X2/-Y2` aliases, `-DurationMs`, Left/Right/Middle button with `try/finally` release |
+| `Invoke-ScreenScroll` | SendInput | wheel notches (`-Delta` alias), horizontal option, explicit `-X/-Y` supporting negative multi-monitor coordinates |
+| `Invoke-ScreenBatch` | PowerShell + SendInput + user32 | sequential atomic execution of up to 30 steps, `-DryRun` validation, per-step foreground HWND/title anti-misclick guard, optional trailing `-ReturnShotGrid` |
 | `Send-ScreenText` | SendInput | `KEYEVENTF_UNICODE`, CR/LF/TAB as real keys |
 | `Send-ScreenKey` | SendInput | chord parsing, key-down then reverse key-up |
 | `Set-ScreenValue` | UIA | ValuePattern, no keystrokes, no focus change |
@@ -69,6 +72,8 @@ automatic, and the returned `Method` tells you which path was used.
 | UIA tree depth | 24 | `Ui.Walk` |
 | UIA nodes returned | `-Max` (default 400, find uses 4000) | function parameter |
 | `Find` results | 200 | `Ui.Find` |
+| Batch steps | 30 | `Invoke-ScreenBatch` |
+| Batch foreground guard | checked before every input-mutating op (`click`, `double_click`, `right_click`, `move`, `drag`, `scroll`, `type`, `key`) | `Invoke-ScreenBatch` |
 | Screen capture | whole virtual desktop | `CaptureScreen(0,0,0,0)` |
 | Window capture | window rect, PrintWindow with full content | `CaptureWindow` |
 

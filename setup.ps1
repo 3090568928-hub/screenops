@@ -118,7 +118,7 @@ foreach ($candidate in @(
         (Get-Command dsh -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source),
         (Join-Path $env:APPDATA 'npm\dsh.cmd'),
         (Join-Path $env:APPDATA 'npm\dsh.ps1'),
-        'C:\Users\A\AppData\Local\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd'
+        (Join-Path $env:LOCALAPPDATA 'Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd')
     )) {
     if ($candidate -and (Test-Path $candidate)) { $dshCmd = $candidate; break }
 }

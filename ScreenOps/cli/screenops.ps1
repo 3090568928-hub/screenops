@@ -2,14 +2,18 @@
 <#
     screenops - command line front end for the ScreenOps module.
 
-    screenops shot   [-w <window>] [-o <file>] [-r x,y,w,h] [-jpg] [-cursor]
-    screenops windows [-title <text>] [-all]
-    screenops tree   [-w <window>] [-name <text>] [-type <controlType>] [-max <n>] [-offscreen] [-exact]
-    screenops click  [-x <n> -y <n>] | [-name <text>] | [-index <n>] [-w <window>] [-button left|right|middle] [-count <n>] [-exact] [-noinvoke]
-    screenops type   -text <text> [-w <window>] [-click x,y] [-delay <ms>]
-    screenops key    -chord <ctrl+s> [-w <window>]
-    screenops scroll [-x <n> -y <n>] [-notches <n>] [-h]
-    screenops drag   -from x,y -to x,y [-steps <n>]
+    screenops shot      [-w <window>] [-o <file>] [-r x,y,w,h] [-jpg] [-cursor]
+    screenops shot-grid [-w <window>] [-o <file>] [-r x,y,w,h] [-max-width <n>] [-quality <n>]
+                        [-grid-step <n>] [-minor-step <n>] [-jpg|-png]
+    screenops batch     [-steps <json> | -steps-file <path>] [-expect-hwnd <n>] [-expect-title <text>]
+                        [-dry-run] [-return-shot-grid] [-max-width <n>] [-quality <n>] [-grid-step <n>] [-shot-path <file>]
+    screenops windows   [-title <text>] [-all]
+    screenops tree      [-w <window>] [-name <text>] [-type <controlType>] [-max <n>] [-offscreen] [-exact]
+    screenops click     [-x <n> -y <n>] | [-name <text>] | [-index <n>] [-w <window>] [-button left|right|middle] [-count <n>] [-exact] [-noinvoke]
+    screenops type      -text <text> [-w <window>] [-click x,y] [-delay <ms>]
+    screenops key       -chord <ctrl+s> [-w <window>]
+    screenops scroll    [-x <n> -y <n>] [-notches <n> | -delta <n>] [-h]
+    screenops drag      -from x,y -to x,y | -x1 N -y1 N -x2 N -y2 N [-steps <n>] [-duration <ms>] [-step-ms <n>] [-button left|right|middle]
     screenops cursor
     screenops ocr    [-w <window>] [-r x,y,w,h] [-lang <tag>] [-text]
     screenops wait   -window <text> [-timeout <s>] [-gone] | -text <text> [-w <window>] [-timeout <s>] [-gone]
@@ -106,7 +110,7 @@ $win  = O $opts @('w','window')
 $hwnd = O $opts @('hwnd','h')
 
 function Get-HwndOrNull {
-    if ($hwnd) { return [long]$hwnd }
+    if ($null -ne $hwnd -and $hwnd -isnot [bool] -and [string]$hwnd -ne '') { return [long]$hwnd }
     return $null
 }
 
@@ -117,7 +121,7 @@ try {
         'shot' {
             $p = @{}
             if ($win) { $p.Window = [string]$win }
-            elseif ($hwnd) { $p.Hwnd = [long]$hwnd }
+            elseif (Get-HwndOrNull) { $p.Hwnd = Get-HwndOrNull }
             $out = O $opts @('o','out','path')
             if ($out) { $p.Path = [string]$out }
             $r = O $opts @('r','region')
@@ -130,6 +134,51 @@ try {
                 $cur = Get-ScreenCursor
                 $result | Add-Member -NotePropertyName Cursor -NotePropertyValue "$($cur.X),$($cur.Y)" -Force
             }
+        }
+
+        { $_ -in @('shot-grid','shot_grid') } {
+            $p = @{}
+            if ($win) { $p.Window = [string]$win }
+            elseif (Get-HwndOrNull) { $p.Hwnd = Get-HwndOrNull }
+            $out = O $opts @('o','out','path','output-path')
+            if ($out) { $p.OutputPath = [string]$out }
+            $r = O $opts @('r','region')
+            if ($r) { $p.Region = To-IntArr $r 4 }
+            $mw = O $opts @('max-width','maxwidth')
+            if ($null -ne $mw -and $mw -isnot [bool]) { $p.MaxWidth = [int]$mw }
+            $q = O $opts @('quality')
+            if ($null -ne $q -and $q -isnot [bool]) { $p.Quality = [int]$q }
+            $gs = O $opts @('grid-step','gridstep','step')
+            if ($null -ne $gs -and $gs -isnot [bool]) { $p.GridStep = [int]$gs }
+            $ms = O $opts @('minor-step','minorstep')
+            if ($null -ne $ms -and $ms -isnot [bool]) { $p.MinorStep = [int]$ms }
+            if (Has $opts @('png')) { $p.Format = 'png' }
+            elseif (Has $opts @('jpg','jpeg')) { $p.Format = 'jpg' }
+            $result = Get-ScreenShotGrid @p
+        }
+
+        'batch' {
+            $p = @{}
+            $sf = O $opts @('steps-file','stepsfile','file')
+            $sj = O $opts @('steps')
+            if ($sf) { $p.StepsFile = [string]$sf }
+            elseif ($null -ne $sj -and $sj -isnot [bool]) { $p.Steps = [string]$sj }
+            elseif ($posArgs.Count -ge 1) { $p.Steps = [string]$posArgs[0] }
+            $eh = O $opts @('expect-hwnd','expect-foreground-hwnd')
+            if ($null -ne $eh -and $eh -isnot [bool]) { $p.ExpectForegroundHwnd = [long]$eh }
+            $et = O $opts @('expect-title','expect-foreground-title')
+            if ($null -ne $et -and $et -isnot [bool]) { $p.ExpectForegroundTitle = [string]$et }
+            if (Has $opts @('dry-run','dryrun')) { $p.DryRun = $true }
+            if (Has $opts @('return-shot-grid','returnshotgrid','shot-grid')) { $p.ReturnShotGrid = $true }
+            $mw = O $opts @('max-width','maxwidth')
+            if ($null -ne $mw -and $mw -isnot [bool]) { $p.ShotGridMaxWidth = [int]$mw }
+            $q = O $opts @('quality')
+            if ($null -ne $q -and $q -isnot [bool]) { $p.ShotGridQuality = [int]$q }
+            $gs = O $opts @('grid-step','gridstep')
+            if ($null -ne $gs -and $gs -isnot [bool]) { $p.ShotGridStep = [int]$gs }
+            $sp = O $opts @('shot-path','shotpath')
+            if ($null -ne $sp -and $sp -isnot [bool]) { $p.ShotGridPath = [string]$sp }
+            $result = Invoke-ScreenBatch @p
         }
 
         'windows' {
@@ -194,19 +243,35 @@ try {
         'scroll' {
             $p = @{ Notches = 3 }
             $x = O $opts @('x'); $y = O $opts @('y')
-            if ($null -ne $x) { $p.X = [int]$x }
-            if ($null -ne $y) { $p.Y = [int]$y }
-            if (O $opts @('notches','n')) { $p.Notches = [int](O $opts @('notches','n')) }
+            if ($null -ne $x -and $x -isnot [bool]) { $p.X = [int]$x }
+            if ($null -ne $y -and $y -isnot [bool]) { $p.Y = [int]$y }
+            $n = O $opts @('notches','n','delta')
+            if ($null -ne $n -and $n -isnot [bool]) { $p.Notches = [int]$n }
             if (Has $opts @('h','horizontal')) { $p.Horizontal = $true }
             $result = Invoke-ScreenScroll @p
         }
 
         'drag' {
             $from = O $opts @('from','f'); $to = O $opts @('to','t')
-            if ($null -eq $from -or $null -eq $to) { throw 'drag needs -from x,y -to x,y' }
-            $f = To-IntArr $from 2; $tt = To-IntArr $to 2
-            $p = @{ FromX = $f[0]; FromY = $f[1]; ToX = $tt[0]; ToY = $tt[1] }
-            if (O $opts @('steps')) { $p.Steps = [int](O $opts @('steps')) }
+            $x1 = O $opts @('x1'); $y1 = O $opts @('y1'); $x2 = O $opts @('x2'); $y2 = O $opts @('y2')
+            if ($null -ne $from -and $null -ne $to) {
+                $f = To-IntArr $from 2; $tt = To-IntArr $to 2
+                $p = @{ FromX = $f[0]; FromY = $f[1]; ToX = $tt[0]; ToY = $tt[1] }
+            }
+            elseif ($null -ne $x1 -and $null -ne $y1 -and $null -ne $x2 -and $null -ne $y2) {
+                $p = @{ FromX = [int]$x1; FromY = [int]$y1; ToX = [int]$x2; ToY = [int]$y2 }
+            }
+            else {
+                throw 'drag needs -from x,y -to x,y (or -x1 -y1 -x2 -y2)'
+            }
+            $st = O $opts @('steps')
+            if ($null -ne $st -and $st -isnot [bool]) { $p.Steps = [int]$st }
+            $dur = O $opts @('duration','duration-ms','durationms')
+            if ($null -ne $dur -and $dur -isnot [bool]) { $p.DurationMs = [int]$dur }
+            $sm = O $opts @('step-ms','stepms')
+            if ($null -ne $sm -and $sm -isnot [bool]) { $p.StepMs = [int]$sm }
+            $btn = O $opts @('button','b')
+            if ($null -ne $btn -and $btn -isnot [bool]) { $p.Button = (Get-Culture).TextInfo.ToTitleCase(([string]$btn).ToLowerInvariant()) }
             $result = Invoke-ScreenDrag @p
         }
 
@@ -282,25 +347,29 @@ try {
         'help' { $result = @'
 screenops - Windows screen operations (PowerShell 5.1+, no dependencies)
 
-  screenops shot    [-w <window>] [-o <file>] [-r x,y,w,h] [-jpg] [-cursor]
-  screenops windows [-title <text>] [-all] [-minimized]
-  screenops tree    [-w <window>] [-name <text>] [-type <ControlType>] [-max <n>] [-offscreen] [-exact]
-  screenops click   [-x N -y N] | [-name <text>] | [-index N] [-w <window>]
-                    [-button left|right|middle] [-count N] [-exact] [-noinvoke]
-  screenops type    -text <text> [-w <window>] [-click x,y] [-delay ms]
-  screenops key     -chord <ctrl+s> [-w <window>]
-  screenops scroll  [-x N -y N] [-notches N] [-h]
-  screenops drag    -from x,y -to x,y [-steps N]
+  screenops shot      [-w <window>] [-o <file>] [-r x,y,w,h] [-jpg] [-cursor]
+  screenops shot-grid [-w <window>] [-o <file>] [-r x,y,w,h] [-max-width N] [-quality N]
+                      [-grid-step N] [-minor-step N] [-jpg|-png]
+  screenops batch     [-steps <json> | -steps-file <path>] [-expect-hwnd N] [-expect-title <text>]
+                      [-dry-run] [-return-shot-grid] [-max-width N] [-quality N] [-grid-step N] [-shot-path <file>]
+  screenops windows   [-title <text>] [-all] [-minimized]
+  screenops tree      [-w <window>] [-name <text>] [-type <ControlType>] [-max <n>] [-offscreen] [-exact]
+  screenops click     [-x N -y N] | [-name <text>] | [-index N] [-w <window>]
+                      [-button left|right|middle] [-count N] [-exact] [-noinvoke]
+  screenops type      -text <text> [-w <window>] [-click x,y] [-delay ms]
+  screenops key       -chord <ctrl+s> [-w <window>]
+  screenops scroll    [-x N -y N] [-notches N | -delta N] [-h]
+  screenops drag      -from x,y -to x,y | -x1 N -y1 N -x2 N -y2 N [-steps N] [-duration ms] [-step-ms ms] [-button left|right|middle]
   screenops cursor
-  screenops ocr     [-w <window>] [-r x,y,w,h] [-lang en-US|zh-Hans-CN] [-text]
-  screenops wait    -window <text> [-timeout s] [-gone]
-  screenops wait    -text <text> [-w <window>] [-timeout s] [-gone]
+  screenops ocr       [-w <window>] [-r x,y,w,h] [-lang en-US|zh-Hans-CN] [-text]
+  screenops wait      -window <text> [-timeout s] [-gone]
+  screenops wait      -text <text> [-w <window>] [-timeout s] [-gone]
   screenops focus | min | max | restore | close   -w <window>
-  screenops move    -w <window> -x N -y N [-width N] [-height N]
-  screenops set     -name <control> -value <text> [-w <window>] [-exact]
-  screenops value   -name <control> [-w <window>]
-  screenops doctor  [-quiet]
-  screenops skill   print the agent cheat sheet
+  screenops move      -w <window> -x N -y N [-width N] [-height N]
+  screenops set       -name <control> -value <text> [-w <window>] [-exact]
+  screenops value     -name <control> [-w <window>]
+  screenops doctor    [-quiet]
+  screenops skill     print the agent cheat sheet
 
 Global flag: -json   emit JSON instead of a table
 '@ }

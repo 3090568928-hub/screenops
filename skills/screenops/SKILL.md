@@ -13,8 +13,9 @@ PowerShell 5.1, UIAutomation, GDI and WinRT OCR.
 | Situation | Use |
 |---|---|
 | Native Win32 / WPF / WinForms / Chromium window | `tree` then `click -name` (UIA, survives layout shifts) |
-| Canvas, game, Electron self-drawn surface, UIA empty | `shot` → read pixels → `click -x/-y` |
-| Need to confirm an action landed | every action returns a result object; follow with `shot` or `ocr` |
+| Canvas, game, Electron self-drawn surface, UIA empty | `shot-grid` → read true pixel labels → `click -x/-y` |
+| Multi-step GUI sequence where popup focus loss would misclick | `batch -steps-file ... -expect-hwnd/-expect-title` (aborts immediately on `foreground_mismatch`) |
+| Need to confirm an action landed | every action returns a result object; follow with `shot-grid`, `shot`, or `ocr` |
 | Waiting for something slow | `wait -window` / `wait -text`, never `Start-Sleep` |
 | Text is on screen but no UIA exposes it | `ocr` |
 
@@ -45,14 +46,16 @@ screenops ocr -w "目标" -text                      # or verify by text
 ## Command reference
 
 ```
-shot    [-w W] [-o F] [-r x,y,w,h] [-jpg] [-cursor]
-windows [-title T] [-all] [-minimized]
-tree    [-w W] [-name N] [-type Button|Edit|Document|MenuItem|...] [-max N] [-offscreen] [-exact]
-click   [-x X -y Y] | [-name N] | [-index I] [-w W] [-button left|right|middle] [-count N] [-exact] [-noinvoke]
-type    -text T [-w W] [-click x,y] [-delay ms]
-key     -chord "ctrl+s" [-w W]
-scroll  [-x X -y Y] [-notches N] [-h]
-drag    -from x,y -to x,y [-steps N]
+shot      [-w W] [-o F] [-r x,y,w,h] [-jpg] [-cursor]
+shot-grid [-w W] [-o F] [-r x,y,w,h] [-max-width N] [-quality N] [-grid-step N] [-minor-step N] [-jpg|-png]
+batch     [-steps JSON | -steps-file F] [-expect-hwnd N] [-expect-title T] [-dry-run] [-return-shot-grid]
+windows   [-title T] [-all] [-minimized]
+tree      [-w W] [-name N] [-type Button|Edit|Document|MenuItem|...] [-max N] [-offscreen] [-exact]
+click     [-x X -y Y] | [-name N] | [-index I] [-w W] [-button left|right|middle] [-count N] [-exact] [-noinvoke]
+type      -text T [-w W] [-click x,y] [-delay ms]
+key       -chord "ctrl+s" [-w W]
+scroll    [-x X -y Y] [-notches N | -delta N] [-h]
+drag      -from x,y -to x,y | -x1 X1 -y1 Y1 -x2 X2 -y2 Y2 [-steps N] [-duration ms] [-button left|right|middle]
 cursor
 ocr     [-w W] [-r x,y,w,h] [-lang en-US|zh-Hans-CN] [-text]
 wait    -window T [-timeout s] [-gone]   |   -text T [-w W] [-timeout s] [-gone]
@@ -92,6 +95,13 @@ screenops click -x ($hit.X + 10) -y ($hit.Y + 5)
 screenops windows -json | ConvertFrom-Json | ForEach-Object {
     screenops shot -hwnd $_.Handle -o "shots\$($_.Process)-$($_.Pid).png"
 }
+```
+
+**Coordinate-grid capture + foreground-guarded batch**
+```powershell
+screenops shot-grid -max-width 1280 -grid-step 200 -quality 80 -o grid.jpg -json
+screenops batch -steps-file steps.json -expect-title "Target App" -dry-run -json
+screenops batch -steps-file steps.json -expect-hwnd 123456 -return-shot-grid -json
 ```
 
 **Wait for a long install, then confirm visually**

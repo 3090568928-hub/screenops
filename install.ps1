@@ -56,7 +56,7 @@ $shimDir    = Join-Path $env:USERPROFILE '.screenops'
 
 if ((Test-Path $moduleDir) -and -not $Force) {
     $existing = (Get-Content (Join-Path $moduleDir 'ScreenOps.psd1') -ErrorAction SilentlyContinue | Out-String)
-    if ($existing -notmatch 'ModuleVersion\s*=\s*''1\.0\.0''') {
+    if ($existing -notmatch 'ModuleVersion\s*=\s*''1\.2\.0''') {
         Write-Warn2 "An existing ScreenOps install is present at $moduleDir"
     }
 }
@@ -66,6 +66,7 @@ if (Test-Path $moduleDir) { Remove-Item $moduleDir -Recurse -Force }
 New-Item -ItemType Directory -Path $moduleDir -Force | Out-Null
 Copy-Item (Join-Path $source 'ScreenOps.psm1') $moduleDir -Force
 Copy-Item (Join-Path $source 'ScreenOps.psd1') $moduleDir -Force
+Copy-Item (Join-Path $source 'ScreenOpsNative.cs') $moduleDir -Force
 $cliSrc = Join-Path $source 'cli'
 if (Test-Path $cliSrc) {
     Copy-Item $cliSrc (Join-Path $moduleDir 'cli') -Recurse -Force

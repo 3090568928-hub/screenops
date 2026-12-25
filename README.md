@@ -5,11 +5,13 @@
 Windows 10/11 自带的 UIAutomation、GDI、SendInput 和 WinRT OCR 就够了 —— 不装 Python,不装 Node,不装 AutoHotkey,不下载任何 exe。装完就是一条 `screenops` 命令。
 
 ```
-screenops windows                       # 列出所有可见窗口
-screenops tree -w "记事本"               # 读窗口的控件树(UIA)
-screenops click -name "格式(O)" -w "记事本"   # 按控件名点击,不用猜坐标
-screenops type -text "你好 world"        # 中文/emoji 都能打
-screenops ocr -w "记事本" -text          # 把窗口文字读成文本
+screenops windows                             # 列出所有可见窗口
+screenops shot-grid -o .\grid.jpg -json       # 带真实屏幕绝对坐标网格的截图（多模态直读）
+screenops tree -w "记事本"                     # 读窗口的控件树(UIA)
+screenops click -name "格式(O)" -w "记事本"     # 按控件名点击,不用猜坐标
+screenops batch -steps-file .\steps.json -expect-title "记事本" -return-shot-grid -json
+screenops type -text "你好 world"              # 中文/emoji 都能打
+screenops ocr -w "记事本" -text                # 把窗口文字读成文本
 ```
 
 ---
@@ -24,8 +26,8 @@ screenops ocr -w "记事本" -text          # 把窗口文字读成文本
 - 想在没有管理员权限的机器上跑(装到用户目录,不碰 `Program Files`)
 
 能做的:
-- **读**:全屏/窗口/区域截图(PNG/JPEG)、窗口枚举、UIA 控件树、控件查找、OCR(中英)
-- **写**:坐标点击、控件名点击、双击、右键、中键、拖拽、滚轮、Unicode 文本输入、组合键
+- **读**:全屏/窗口/区域截图(PNG/JPEG)、**真实绝对坐标网格截图(`shot-grid`)**、窗口枚举、UIA 控件树、控件查找、OCR(中英)
+- **写**:坐标点击、控件名点击、双击、右键、中键、平滑拖拽(`-DurationMs`/左中右键)、定点滚轮(支持多屏负坐标)、Unicode 文本输入、组合键、**前台窗口守卫原子批处理(`batch`，最多 30 步 + `-DryRun`)**
 - **等**:等窗口出现/消失、等 OCR 文字出现/消失
 - **管**:聚焦、最小化、最大化、还原、关闭、移动、缩放窗口
 
@@ -164,6 +166,33 @@ screenops click -x 640 -y 400
 screenops click -x 640 -y 400 -button right -count 2
 ```
 
+### 真实坐标网格截图与前台防误点批处理（v1.2.0 新增）
+
+给多模态大模型看屏幕并执行连续动作时，最怕两件事：一是缩放后模型算错坐标，二是弹窗抢焦点后后续步骤全部误点。
+
+```powershell
+# 1. 生成带真实绝对坐标刻度的网格截图（即使按 MaxWidth 缩放，标签仍是真实物理像素）
+screenops shot-grid -max-width 1280 -grid-step 200 -quality 80 -o .\grid.jpg -json
+
+# 2. 原子批处理执行（最多 30 步）：先 -dry-run 校验参数与前台守卫，再正式执行
+screenops batch -steps-file .\steps.json -expect-title "记事本" -dry-run -json
+screenops batch -steps-file .\steps.json -expect-hwnd 123456 -return-shot-grid -json
+```
+
+`steps.json` 示例（支持 `click`、`double_click`、`right_click`、`move`、`drag`、`scroll`、`type`、`key`、`sleep`、`shot_grid`）：
+
+```json
+[
+  { "op": "click", "x": 640, "y": 400 },
+  { "op": "type", "text": "hello world" },
+  { "op": "drag", "x1": 300, "y1": 500, "x2": 700, "y2": 500, "steps": 20, "duration_ms": 240 },
+  { "op": "scroll", "x": 640, "y": 400, "notches": -3 },
+  { "op": "key", "chord": "ctrl+s" }
+]
+```
+
+每一步会改输入状态的动作前都会重新校验 `-expect-hwnd` / `-expect-title`；一旦前台窗口被弹窗或切屏抢走，立刻中止并返回 `{ ok: false, aborted_at, reason: "foreground_mismatch", expected, actual_hwnd, actual_title, completed_steps }`。
+
 ### 输入的坑,一次说清
 
 键盘输入是发给**当前焦点**的,不是发给窗口的。所以正确姿势是"先点进输入框,再打字":
@@ -224,6 +253,8 @@ screenops wait -window "更新程序" -gone -timeout 120
 | 命令 | 作用 |
 |---|---|
 | `shot` | 截图到文件 |
+| `shot-grid` | 真实屏幕绝对坐标网格截图（支持缩放 + JPEG/PNG，方便多模态直读） |
+| `batch` | 最多 30 步原子批处理 GUI 操作（支持 `-dry-run`、前台防误点守卫、末尾附带网格图） |
 | `windows` | 列出顶层窗口 |
 | `tree` | 读 UIA 控件树 / 按名字和类型筛选 |
 | `click` | 坐标点击 / 控件名点击 / 控件索引点击 |
@@ -253,11 +284,12 @@ screenops wait -window "更新程序" -gone -timeout 120
 Import-Module ScreenOps
 
 # 读
-Get-ScreenShot    [-Path] [-Window] [-Hwnd] [-Region x,y,w,h] [-Format png|jpg] [-PassThru]
-Get-ScreenWindow  [-Title] [-IncludeHidden] [-IncludeMinimized]
-Get-ScreenControl [-Window|-Hwnd] [-Max] [-Name] [-ControlType] [-IncludeOffscreen] [-Exact]
+Get-ScreenShot     [-Path] [-Window] [-Hwnd] [-Region x,y,w,h] [-Format png|jpg] [-PassThru]
+Get-ScreenShotGrid [-OutputPath] [-Window] [-Hwnd] [-Region x,y,w,h] [-MaxWidth 1280] [-Quality 80] [-GridStep 200] [-MinorStep 0] [-Format jpg|png]
+Get-ScreenWindow   [-Title] [-IncludeHidden] [-IncludeMinimized]
+Get-ScreenControl  [-Window|-Hwnd] [-Max] [-Name] [-ControlType] [-IncludeOffscreen] [-Exact]
 Get-ScreenCursor
-Get-ScreenOcr     [-Window|-Hwnd] [-Region] [-Language] [-AsText]
+Get-ScreenOcr      [-Window|-Hwnd] [-Region] [-Language] [-AsText]
 
 # 等
 Wait-ScreenWindow -Title -TimeoutSeconds [-Gone]
@@ -266,8 +298,9 @@ Wait-ScreenText   -Text [-Window|-Hwnd] [-TimeoutSeconds] [-IntervalMs] [-Gone]
 # 动作
 Set-ScreenCursor        -X -Y
 Invoke-ScreenClick      -X -Y | -Name | -Index  [-Window|-Hwnd] [-Button] [-Count] [-Exact] [-NoInvoke]
-Invoke-ScreenDrag       -FromX -FromY -ToX -ToY [-Steps] [-StepMs]
-Invoke-ScreenScroll     [-X -Y] [-Notches] [-Horizontal]
+Invoke-ScreenDrag       -FromX/-X1 -FromY/-Y1 -ToX/-X2 -ToY/-Y2 [-Steps 15] [-DurationMs 0] [-StepMs 12] [-Button Left|Right|Middle]
+Invoke-ScreenScroll     [-X -Y] [-Notches/-Delta] [-Horizontal]
+Invoke-ScreenBatch      [-Steps <array|json> | -StepsFile <path>] [-ExpectForegroundHwnd] [-ExpectForegroundTitle] [-DryRun] [-ReturnShotGrid]
 Send-ScreenText         -Text [-Window|-Hwnd] [-ClickAt x,y] [-DelayMs]
 Send-ScreenKey          -Chord [-Window|-Hwnd] [-HoldMs]
 Set-ScreenValue         -Name -Value [-Window|-Hwnd] [-Exact]

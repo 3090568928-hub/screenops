@@ -6,503 +6,20 @@
 #>
 
 Set-StrictMode -Off
-$script:ScreenOpsVersion = '1.0.0'
+$script:ScreenOpsVersion = '1.2.0'
 
 # ---------------------------------------------------------------------------
 # Native layer (C#): windows, GDI capture, SendInput, UIA helpers
 # ---------------------------------------------------------------------------
 if (-not ('ScreenOps.Native' -as [type])) {
-    Add-Type -ReferencedAssemblies 'System','System.Core','System.Drawing','System.Windows.Forms','WindowsBase','UIAutomationClient','UIAutomationTypes' -TypeDefinition @'
-using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
-
-namespace ScreenOps
-{
-    public class WinInfo
-    {
-        public long Handle;
-        public string HandleHex;
-        public string Title;
-        public int X, Y, Width, Height;
-        public uint Pid;
-        public string Process;
-        public bool Minimized, Maximized, Visible;
-        public override string ToString()
-        {
-            return string.Format("{0} [{1}x{2}+{3}+{4}] pid={5} {6}", HandleHex, Width, Height, X, Y, Pid, Title);
-        }
+    $nativeSource = Join-Path $PSScriptRoot 'ScreenOpsNative.cs'
+    if (-not (Test-Path $nativeSource)) {
+        throw "Native C# source file not found: $nativeSource"
     }
-
-    public static class Native
-    {
-        // ---- structs ----
-        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-        [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }
-        [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
-        [StructLayout(LayoutKind.Sequential)] public struct HARDWAREINPUT { public uint uMsg; public ushort wParamL, wParamH; }
-        [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION
-        {
-            [FieldOffset(0)] public MOUSEINPUT mi;
-            [FieldOffset(0)] public KEYBDINPUT ki;
-            [FieldOffset(0)] public HARDWAREINPUT hi;
-        }
-        [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
-
-        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        // ---- user32 ----
-        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
-        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
-        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
-        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
-        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-        [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
-        [DllImport("user32.dll")] public static extern IntPtr SetActiveWindow(IntPtr h);
-        [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
-        [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
-        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
-        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-        [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-        [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
-        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-        [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
-        [DllImport("user32.dll")] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
-        [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
-
-        // ---- flags ----
-        const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
-        const uint MOUSEEVENTF_WHEEL = 0x0800;
-        const uint MOUSEEVENTF_HWHEEL = 0x1000;
-        const uint KEYEVENTF_KEYUP = 0x0002;
-        const uint KEYEVENTF_UNICODE = 0x0004;
-        const uint SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004, SWP_NOACTIVATE = 0x0010;
-        const uint WM_CLOSE = 0x0010;
-
-        public static void InitDpi() { try { SetProcessDPIAware(); } catch { } }
-
-        // ---- window list ----
-        public static WinInfo[] ListWindows(bool includeInvisible)
-        {
-            var list = new List<WinInfo>();
-            EnumWindows(delegate(IntPtr h, IntPtr l)
-            {
-                bool vis = IsWindowVisible(h);
-                if (!vis && !includeInvisible) return true;
-                var sb = new StringBuilder(1024);
-                GetWindowTextW(h, sb, 1024);
-                if (sb.Length == 0) return true;
-                var wi = Describe(h);
-                wi.Visible = vis;
-                list.Add(wi);
-                return true;
-            }, IntPtr.Zero);
-            return list.ToArray();
-        }
-
-        public static WinInfo Describe(long handle) { return Describe(new IntPtr(handle)); }
-
-        public static WinInfo Describe(IntPtr h)
-        {
-            var wi = new WinInfo();
-            wi.Handle = h.ToInt64();
-            wi.HandleHex = "0x" + h.ToInt64().ToString("X");
-            var sb = new StringBuilder(1024);
-            GetWindowTextW(h, sb, 1024);
-            wi.Title = sb.ToString();
-            RECT r;
-            if (GetWindowRect(h, out r)) { wi.X = r.L; wi.Y = r.T; wi.Width = r.R - r.L; wi.Height = r.B - r.T; }
-            uint pid = 0;
-            GetWindowThreadProcessId(h, out pid);
-            wi.Pid = pid;
-            try { wi.Process = Process.GetProcessById((int)pid).ProcessName; } catch { wi.Process = ""; }
-            wi.Minimized = IsIconic(h);
-            wi.Maximized = IsZoomed(h);
-            wi.Visible = IsWindowVisible(h);
-            return wi;
-        }
-
-        public static long GetForeground() { return GetForegroundWindow().ToInt64(); }
-
-        public static bool Focus(long handle)
-        {
-            var h = new IntPtr(handle);
-            if (IsIconic(h)) ShowWindow(h, 9 /*SW_RESTORE*/);
-            if (GetForegroundWindow() == h) return true;
-
-            uint dummy;
-            uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out dummy);
-            uint targetThread = GetWindowThreadProcessId(h, out dummy);
-            uint self = GetCurrentThreadId();
-
-            bool a1 = false, a2 = false;
-            if (fgThread != 0 && fgThread != targetThread) a1 = AttachThreadInput(fgThread, targetThread, true);
-            if (self != targetThread) a2 = AttachThreadInput(self, targetThread, true);
-            try
-            {
-                BringWindowToTop(h);
-                SetForegroundWindow(h);
-                SetActiveWindow(h);
-                SetForegroundWindow(h);
-            }
-            finally
-            {
-                if (a1) AttachThreadInput(fgThread, targetThread, false);
-                if (a2) AttachThreadInput(self, targetThread, false);
-            }
-            System.Threading.Thread.Sleep(60);
-            return GetForegroundWindow() == h;
-        }
-
-        public static bool SetWindowPos2(long handle, int x, int y, int cx, int cy)
-        {
-            uint f = SWP_NOZORDER | SWP_NOACTIVATE;
-            if (cx <= 0 || cy <= 0) f |= SWP_NOSIZE;
-            return SetWindowPos(new IntPtr(handle), IntPtr.Zero, x, y, cx, cy, f);
-        }
-
-        public static bool Minimize(long handle) { return ShowWindow(new IntPtr(handle), 6); }
-        public static bool Maximize(long handle) { return ShowWindow(new IntPtr(handle), 3); }
-        public static bool Restore(long handle) { return ShowWindow(new IntPtr(handle), 9); }
-        public static bool CloseWindow(long handle) { return PostMessageW(new IntPtr(handle), WM_CLOSE, IntPtr.Zero, IntPtr.Zero); }
-
-        public static int[] GetCursor()
-        {
-            POINT p; GetCursorPos(out p); return new int[] { p.X, p.Y };
-        }
-
-        public static int[] GetVirtualScreen()
-        {
-            int x = GetSystemMetrics(76), y = GetSystemMetrics(77), w = GetSystemMetrics(78), h = GetSystemMetrics(79);
-            if (w == 0) { w = GetSystemMetrics(0); h = GetSystemMetrics(1); x = 0; y = 0; }
-            return new int[] { x, y, w, h };
-        }
-
-        // ---- capture ----
-        public static Bitmap CaptureScreen(int x, int y, int w, int h)
-        {
-            if (w <= 0 || h <= 0) { var vs = GetVirtualScreen(); x = vs[0]; y = vs[1]; w = vs[2]; h = vs[3]; }
-            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.CopyFromScreen(x, y, 0, 0, new Size(w, h), CopyPixelOperation.SourceCopy);
-            }
-            return bmp;
-        }
-
-        public static Bitmap CaptureWindow(long handle)
-        {
-            var h = new IntPtr(handle);
-            RECT r;
-            if (!GetWindowRect(h, out r)) return null;
-            int w = r.R - r.L, ht = r.B - r.T;
-            if (w <= 0 || ht <= 0) return null;
-            var bmp = new Bitmap(w, ht, PixelFormat.Format32bppArgb);
-            bool ok = false;
-            using (var g = Graphics.FromImage(bmp))
-            {
-                IntPtr hdc = g.GetHdc();
-                try { ok = PrintWindow(h, hdc, 2 /*PW_RENDERFULLCONTENT*/); }
-                finally { g.ReleaseHdc(hdc); }
-                if (!ok)
-                {
-                    try { g.CopyFromScreen(r.L, r.T, 0, 0, new Size(w, ht), CopyPixelOperation.SourceCopy); }
-                    catch { }
-                }
-            }
-            return bmp;
-        }
-
-        // ---- input ----
-        static void Send(INPUT[] inputs) { SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT))); }
-
-        static INPUT Mouse(uint flags, int dx, int dy, uint data)
-        {
-            var i = new INPUT();
-            i.type = INPUT_MOUSE;
-            i.U.mi.dx = dx; i.U.mi.dy = dy; i.U.mi.dwFlags = flags; i.U.mi.mouseData = data;
-            return i;
-        }
-
-        static INPUT Key(ushort vk, ushort scan, uint flags)
-        {
-            var i = new INPUT();
-            i.type = INPUT_KEYBOARD;
-            i.U.ki.wVk = vk; i.U.ki.wScan = scan; i.U.ki.dwFlags = flags;
-            return i;
-        }
-
-        public static void MoveTo(int x, int y) { SetCursorPos(x, y); }
-
-        public static void ClickAt(int x, int y, int button, int count, int delayMs)
-        {
-            SetCursorPos(x, y);
-            Thread.Sleep(40);
-            uint down, up;
-            if (button == 2) { down = 0x0008; up = 0x0010; }        // right
-            else if (button == 3) { down = 0x0020; up = 0x0040; }    // middle
-            else { down = 0x0002; up = 0x0004; }                      // left
-            if (count < 1) count = 1;
-            for (int i = 0; i < count; i++)
-            {
-                Send(new INPUT[] { Mouse(down, 0, 0, 0) });
-                Thread.Sleep(15);
-                Send(new INPUT[] { Mouse(up, 0, 0, 0) });
-                if (i < count - 1) Thread.Sleep(delayMs);
-            }
-        }
-
-        public static void ScrollAt(int x, int y, int notches, bool horizontal)
-        {
-            if (x >= 0 && y >= 0) { SetCursorPos(x, y); Thread.Sleep(30); }
-            uint flag = horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
-            uint data = (uint)(notches * 120);
-            Send(new INPUT[] { Mouse(flag, 0, 0, data) });
-        }
-
-        public static void Drag(int x1, int y1, int x2, int y2, int steps, int stepMs)
-        {
-            if (steps < 1) steps = 12;
-            SetCursorPos(x1, y1);
-            Thread.Sleep(40);
-            Send(new INPUT[] { Mouse(0x0002, 0, 0, 0) });
-            Thread.Sleep(40);
-            for (int i = 1; i <= steps; i++)
-            {
-                int cx = x1 + (x2 - x1) * i / steps;
-                int cy = y1 + (y2 - y1) * i / steps;
-                SetCursorPos(cx, cy);
-                Thread.Sleep(stepMs);
-            }
-            Thread.Sleep(40);
-            Send(new INPUT[] { Mouse(0x0004, 0, 0, 0) });
-        }
-
-        public static void SendUnicodeText(string text, int delayMs)
-        {
-            foreach (char c in text)
-            {
-                if (c == '\r') continue;
-                if (c == '\n') { TapKey(0x0D, ref delayMs); continue; }
-                if (c == '\t') { TapKey(0x09, ref delayMs); continue; }
-                Send(new INPUT[] { Key(0, c, KEYEVENTF_UNICODE) });
-                Send(new INPUT[] { Key(0, c, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP) });
-                if (delayMs > 0) Thread.Sleep(delayMs);
-            }
-        }
-
-        static void TapKey(ushort vk, ref int delayMs)
-        {
-            Send(new INPUT[] { Key(vk, 0, 0) });
-            Thread.Sleep(20);
-            Send(new INPUT[] { Key(vk, 0, KEYEVENTF_KEYUP) });
-            if (delayMs > 0) Thread.Sleep(delayMs);
-        }
-
-        public static void TapKey(ushort vk) { int d = 0; TapKey(vk, ref d); }
-
-        public static void KeyDown(ushort vk) { Send(new INPUT[] { Key(vk, 0, 0) }); }
-        public static void KeyUp(ushort vk) { Send(new INPUT[] { Key(vk, 0, KEYEVENTF_KEYUP) }); }
-
-        public static bool PixelsAllBlack(Bitmap bmp)
-        {
-            int w = bmp.Width, h = bmp.Height, black = 0, total = 0;
-            for (int y = 0; y < h; y += Math.Max(1, h / 10))
-                for (int x = 0; x < w; x += Math.Max(1, w / 10))
-                {
-                    var p = bmp.GetPixel(x, y);
-                    total++;
-                    if (p.R == 0 && p.G == 0 && p.B == 0) black++;
-                }
-            return total > 0 && black == total;
-        }
-    }
-
-    // Thin UIA wrapper so PowerShell only sees strings and numbers.
-    public static class Ui
-    {
-        public class Node
-        {
-            public int Index;
-            public string Name;
-            public string ControlType;
-            public string AutomationId;
-            public string ClassName;
-            public int X, Y, Width, Height;
-            public bool Enabled, Offscreen, HasInvoke, HasValue, IsFocusable;
-            public int Depth;
-            public override string ToString()
-            {
-                return string.Format("#{0} {1} \"{2}\" [{3}x{4}+{5}+{6}]", Index, ControlType, Name, Width, Height, X, Y);
-            }
-        }
-
-        public static System.Windows.Automation.AutomationElement Root()
-        {
-            return System.Windows.Automation.AutomationElement.RootElement;
-        }
-
-        public static System.Windows.Automation.AutomationElement FromHandle(long h)
-        {
-            return System.Windows.Automation.AutomationElement.FromHandle(new IntPtr(h));
-        }
-
-        public static Node Describe(System.Windows.Automation.AutomationElement el, int index)
-        {
-            var n = new Node();
-            n.Index = index;
-            try
-            {
-                var cur = el.Current;
-                n.Name = cur.Name;
-                n.ControlType = cur.ControlType.ProgrammaticName.Replace("ControlType.", "");
-                n.AutomationId = cur.AutomationId;
-                n.ClassName = cur.ClassName;
-                var r = cur.BoundingRectangle;
-                n.X = (int)r.X; n.Y = (int)r.Y; n.Width = (int)r.Width; n.Height = (int)r.Height;
-                n.Enabled = cur.IsEnabled;
-                n.Offscreen = cur.IsOffscreen;
-                n.IsFocusable = cur.IsKeyboardFocusable;
-                object p;
-                n.HasInvoke = el.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out p);
-                object v;
-                n.HasValue = el.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out v);
-            }
-            catch { n.Name = n.Name ?? ""; n.ControlType = n.ControlType ?? ""; }
-            return n;
-        }
-
-        public static Node[] Tree(long handle, int maxNodes, bool includeOffscreen)
-        {
-            var root = FromHandle(handle);
-            var list = new List<Node>();
-            Walk(root, 0, list, maxNodes, includeOffscreen, 0);
-            return list.ToArray();
-        }
-
-        static void Walk(System.Windows.Automation.AutomationElement el, int depth, List<Node> list, int maxNodes, bool includeOffscreen, int counter)
-        {
-            if (list.Count >= maxNodes) return;
-            var n = Describe(el, list.Count);
-            n.Depth = depth;
-            if (includeOffscreen || !n.Offscreen) list.Add(n);
-            if (n.Offscreen && !includeOffscreen) return;
-            if (depth >= 24) return;
-            System.Windows.Automation.AutomationElement child = System.Windows.Automation.TreeWalker.ControlViewWalker.GetFirstChild(el);
-            while (child != null && list.Count < maxNodes)
-            {
-                Walk(child, depth + 1, list, maxNodes, includeOffscreen, 0);
-                child = System.Windows.Automation.TreeWalker.ControlViewWalker.GetNextSibling(child);
-            }
-        }
-
-        public static Node[] Find(long handle, string name, string controlType, bool exact)
-        {
-            var root = FromHandle(handle);
-            var results = new List<Node>();
-            var all = Tree(handle, 4000, true);
-            foreach (var n in all)
-            {
-                bool okName = true;
-                if (!string.IsNullOrEmpty(name))
-                {
-                    if (n.Name == null) okName = false;
-                    else okName = exact
-                        ? string.Equals(n.Name, name, StringComparison.OrdinalIgnoreCase)
-                        : n.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0;
-                }
-                bool okType = string.IsNullOrEmpty(controlType) ||
-                    string.Equals(n.ControlType, controlType, StringComparison.OrdinalIgnoreCase);
-                if (okName && okType) results.Add(n);
-                if (results.Count >= 200) break;
-            }
-            return results.ToArray();
-        }
-
-        public static bool InvokeByName(long handle, string name, bool exact, out string how)
-        {
-            var root = FromHandle(handle);
-            var nodes = Find(handle, name, null, exact);
-            if (nodes.Length == 0) { how = "not-found"; return false; }
-            // Rebuild the walkable element for the winning node index.
-            var target = Nth(root, nodes[0].Index);
-            if (target == null) { how = "resolve-failed"; return false; }
-            object p;
-            if (target.TryGetCurrentPattern(System.Windows.Automation.InvokePattern.Pattern, out p))
-            {
-                ((System.Windows.Automation.InvokePattern)p).Invoke();
-                how = "invoke";
-                return true;
-            }
-            try
-            {
-                var pt = target.GetClickablePoint();
-                Native.ClickAt((int)pt.X, (int)pt.Y, 1, 1, 0);
-                how = "click-point";
-                return true;
-            }
-            catch { how = "no-pattern"; return false; }
-        }
-
-        static System.Windows.Automation.AutomationElement Nth(System.Windows.Automation.AutomationElement root, int index)
-        {
-            int i = -1;
-            return NthWalk(root, ref i, index, 0);
-        }
-
-        static System.Windows.Automation.AutomationElement NthWalk(System.Windows.Automation.AutomationElement el, ref int counter, int target, int depth)
-        {
-            counter++;
-            if (counter == target) return el;
-            if (depth >= 24) return null;
-            var child = System.Windows.Automation.TreeWalker.ControlViewWalker.GetFirstChild(el);
-            while (child != null)
-            {
-                var found = NthWalk(child, ref counter, target, depth + 1);
-                if (found != null) return found;
-                if (counter > target) return null;
-                child = System.Windows.Automation.TreeWalker.ControlViewWalker.GetNextSibling(child);
-            }
-            return null;
-        }
-
-        public static string SetValueByName(long handle, string name, string value, bool exact)
-        {
-            var root = FromHandle(handle);
-            var nodes = Find(handle, name, null, exact);
-            if (nodes.Length == 0) return "not-found";
-            var target = Nth(root, nodes[0].Index);
-            if (target == null) return "resolve-failed";
-            object p;
-            if (!target.TryGetCurrentPattern(System.Windows.Automation.ValuePattern.Pattern, out p)) return "no-value-pattern";
-            try
-            {
-                ((System.Windows.Automation.ValuePattern)p).SetValue(value);
-                return "ok";
-            }
-            catch (Exception ex) { return "failed: " + ex.Message; }
-        }
-
-        public static int CountDescendants(long handle)
-        {
-            var root = FromHandle(handle);
-            return root.FindAll(System.Windows.Automation.TreeScope.Descendants,
-                System.Windows.Automation.Condition.TrueCondition).Count;
-        }
-    }
-}
-'@
+    Add-Type -Path $nativeSource -ReferencedAssemblies @(
+        'System','System.Core','System.Drawing','System.Windows.Forms',
+        'WindowsBase','UIAutomationClient','UIAutomationTypes'
+    )
 }
 
 # DPI awareness must be set before any capture so pixels match screen coordinates.
@@ -580,14 +97,8 @@ function Save-ScreenBitmap {
     }
     $parent = Split-Path -Parent $Path
     if ($parent -and -not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-    switch ($Format.ToLowerInvariant()) {
-        'jpg' { $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-                $ps = New-Object System.Drawing.Imaging.EncoderParameters 1
-                $ps.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]$Quality)
-                $Bitmap.Save($Path, $enc, $ps) }
-        'jpeg' { $Bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Jpeg) }
-        default { $Bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png) }
-    }
+    [ScreenOps.Native]::SaveBitmap($Bitmap, $Path, $Format, $Quality)
+
     return (Resolve-Path $Path).Path
 }
 
@@ -646,6 +157,530 @@ function Get-ScreenShot {
     }
     if ($PassThru) { return $result }
     return $result.Path
+}
+
+function Get-ScreenShotGrid {
+    <#
+    .SYNOPSIS  Capture the screen, a window, or a region with an absolute-coordinate grid overlay.
+    .EXAMPLE   Get-ScreenShotGrid -OutputPath .\grid.jpg
+    .EXAMPLE   Get-ScreenShotGrid -Region 0,0,1280,720 -MaxWidth 960 -GridStep 200 -Quality 80
+    .EXAMPLE   Get-ScreenShotGrid -Window 'Notepad' -Format png
+    #>
+    [CmdletBinding()]
+    param(
+        [Alias('Path')][string]$OutputPath,
+        [string]$Window,
+        $Hwnd,
+        [int[]]$Region,
+        [ValidateRange(64, 16384)][int]$MaxWidth = 1280,
+        [ValidateRange(1, 100)][int]$Quality = 80,
+        [ValidateRange(20, 4000)][int]$GridStep = 200,
+        [int]$MinorStep = 0,
+        [ValidateSet('jpg','png')][string]$Format = 'jpg'
+    )
+    if ($Region -and $Region.Count -eq 4) {
+        $originX = [int]$Region[0]; $originY = [int]$Region[1]
+        $srcBmp = [ScreenOps.Native]::CaptureScreen($originX, $originY, [int]$Region[2], [int]$Region[3])
+        $source = "region:$($Region -join ',')"
+    }
+    elseif ($Window -or $Hwnd) {
+        $info = Resolve-ScreenWindow -Title $Window -Hwnd $Hwnd
+        $originX = [int]$info.X; $originY = [int]$info.Y
+        $srcBmp = [ScreenOps.Native]::CaptureWindow($info.Handle)
+        if (-not $srcBmp) { throw "Failed to capture window $($info.HandleHex)" }
+        if ([ScreenOps.Native]::PixelsAllBlack($srcBmp)) {
+            $srcBmp.Dispose()
+            $srcBmp = [ScreenOps.Native]::CaptureScreen($info.X, $info.Y, $info.Width, $info.Height)
+        }
+        $source = "window:$($info.HandleHex)"
+    }
+    else {
+        $vs = [ScreenOps.Native]::GetVirtualScreen()
+        $originX = [int]$vs[0]; $originY = [int]$vs[1]
+        $srcBmp = [ScreenOps.Native]::CaptureScreen(0, 0, 0, 0)
+        $source = 'screen'
+    }
+
+    $effectiveMinor = if ($MinorStep -lt 0) {
+        0
+    }
+    elseif ($MinorStep -gt 0) {
+        $MinorStep
+    }
+    elseif ($GridStep -ge 100 -and ($GridStep % 100 -eq 0)) {
+        100
+    }
+    elseif ($GridStep -ge 40) {
+        [int]($GridStep / 2)
+    }
+    else {
+        0
+    }
+
+    $gridBmp = $null
+    try {
+        $sw = $srcBmp.Width
+        $sh = $srcBmp.Height
+        $gridBmp = [ScreenOps.Native]::RenderGrid($srcBmp, $originX, $originY, $MaxWidth, $GridStep, $effectiveMinor)
+        $iw = $gridBmp.Width
+        $ih = $gridBmp.Height
+        $file = Save-ScreenBitmap -Bitmap $gridBmp -Path $OutputPath -Format $Format -Quality $Quality
+    }
+    finally {
+        if ($gridBmp) { $gridBmp.Dispose() }
+        if ($srcBmp) { $srcBmp.Dispose() }
+    }
+
+    $scale = if ($sw -gt 0) { [math]::Round(($iw / [double]$sw), 6) } else { 1.0 }
+    return [pscustomobject]@{
+        path          = $file
+        screen_width  = $sw
+        screen_height = $sh
+        image_width   = $iw
+        image_height  = $ih
+        scale         = $scale
+        bytes         = (Get-Item $file).Length
+        origin_x      = $originX
+        origin_y      = $originY
+        grid_step     = $GridStep
+        minor_step    = $effectiveMinor
+        format        = $Format
+        source        = $source
+    }
+}
+
+function Get-BatchProp {
+    param($Obj, [string[]]$Names, $Default = $null)
+    if ($null -eq $Obj) { return $Default }
+    if ($Obj -is [System.Collections.IDictionary]) {
+        foreach ($n in $Names) {
+            foreach ($k in $Obj.Keys) {
+                if ([string]::Equals([string]$k, $n, [StringComparison]::OrdinalIgnoreCase)) {
+                    return $Obj[$k]
+                }
+            }
+        }
+        return $Default
+    }
+    foreach ($n in $Names) {
+        $prop = $Obj.PSObject.Properties | Where-Object {
+            [string]::Equals($_.Name, $n, [StringComparison]::OrdinalIgnoreCase)
+        } | Select-Object -First 1
+        if ($prop) { return $prop.Value }
+    }
+    return $Default
+}
+
+function Invoke-ScreenBatch {
+    <#
+    .SYNOPSIS  Execute up to 30 GUI steps sequentially with foreground anti-misclick guarding.
+    .EXAMPLE   Invoke-ScreenBatch -StepsFile .\steps.json -ExpectForegroundTitle 'Notepad' -ReturnShotGrid
+    .EXAMPLE   Invoke-ScreenBatch -Steps '[{"op":"click","x":100,"y":200},{"op":"sleep","ms":100}]' -DryRun
+    #>
+    [CmdletBinding()]
+    param(
+        $Steps,
+        [string]$StepsFile,
+        [long]$ExpectForegroundHwnd = 0,
+        [string]$ExpectForegroundTitle = '',
+        [switch]$DryRun,
+        [switch]$ReturnShotGrid,
+        [ValidateRange(64, 16384)][int]$ShotGridMaxWidth = 1280,
+        [ValidateRange(1, 100)][int]$ShotGridQuality = 80,
+        [ValidateRange(20, 4000)][int]$ShotGridStep = 200,
+        [string]$ShotGridPath = '',
+        [scriptblock]$ForegroundProvider
+    )
+
+    $maxSteps = 30
+    $rawSteps = $null
+    if ($StepsFile) {
+        if (-not (Test-Path $StepsFile)) {
+            return [pscustomobject]@{
+                ok              = $false
+                dry_run         = [bool]$DryRun
+                aborted_at      = 0
+                reason          = 'invalid_steps_file'
+                error           = "Steps file not found: $StepsFile"
+                completed_steps = 0
+                total_steps     = 0
+                results         = @()
+            }
+        }
+        $jsonText = Get-Content -Path $StepsFile -Raw -Encoding UTF8
+        $parsed = $jsonText | ConvertFrom-Json
+        if ($parsed -is [System.Collections.IEnumerable] -and $parsed -isnot [string] -and $parsed -isnot [System.Collections.IDictionary]) {
+            $rawSteps = @($parsed)
+        }
+        else {
+            $nested = Get-BatchProp $parsed @('steps') $null
+            if ($null -ne $nested) { $rawSteps = @($nested) }
+            else { $rawSteps = @($parsed) }
+        }
+    }
+    elseif ($Steps -is [string]) {
+        if ([string]::IsNullOrWhiteSpace($Steps)) {
+            $rawSteps = @()
+        }
+        else {
+            $parsed = $Steps | ConvertFrom-Json
+            if ($parsed -is [System.Collections.IEnumerable] -and $parsed -isnot [string] -and $parsed -isnot [System.Collections.IDictionary]) {
+                $rawSteps = @($parsed)
+            }
+            else {
+                $nested = Get-BatchProp $parsed @('steps') $null
+                if ($null -ne $nested) { $rawSteps = @($nested) }
+                else { $rawSteps = @($parsed) }
+            }
+        }
+    }
+    elseif ($null -eq $Steps) {
+        $rawSteps = @()
+    }
+    else {
+        $rawSteps = @($Steps)
+    }
+
+    $stepList = @($rawSteps | Where-Object { $null -ne $_ })
+    if ($stepList.Count -eq 0) {
+        return [pscustomobject]@{
+            ok              = $false
+            dry_run         = [bool]$DryRun
+            aborted_at      = 0
+            reason          = 'empty_steps'
+            error           = 'Batch requires at least 1 step.'
+            completed_steps = 0
+            total_steps     = 0
+            results         = @()
+        }
+    }
+    if ($stepList.Count -gt $maxSteps) {
+        return [pscustomobject]@{
+            ok              = $false
+            dry_run         = [bool]$DryRun
+            aborted_at      = 0
+            reason          = 'too_many_steps'
+            max_steps       = $maxSteps
+            error           = "Batch step count $($stepList.Count) exceeds maximum $maxSteps."
+            completed_steps = 0
+            total_steps     = $stepList.Count
+            results         = @()
+        }
+    }
+
+    $hasGuard = ($ExpectForegroundHwnd -gt 0) -or (-not [string]::IsNullOrEmpty($ExpectForegroundTitle))
+    $expectedObj = [ordered]@{}
+    if ($ExpectForegroundHwnd -gt 0) { $expectedObj.hwnd = $ExpectForegroundHwnd }
+    if (-not [string]::IsNullOrEmpty($ExpectForegroundTitle)) { $expectedObj.title = $ExpectForegroundTitle }
+
+    $mutatingOps = @('click','double_click','right_click','move','drag','scroll','type','key')
+    $validOps = @('click','double_click','right_click','move','drag','scroll','type','key','sleep','shot_grid')
+
+    $results = New-Object System.Collections.ArrayList
+    $completed = 0
+
+    for ($idx = 0; $idx -lt $stepList.Count; $idx++) {
+        $step = $stepList[$idx]
+        $rawOp = Get-BatchProp $step @('op','action') $null
+        if ([string]::IsNullOrWhiteSpace([string]$rawOp)) {
+            return [pscustomobject]@{
+                ok              = $false
+                dry_run         = [bool]$DryRun
+                aborted_at      = $idx
+                reason          = 'invalid_step'
+                error           = "Step $idx is missing required 'op' field."
+                completed_steps = $completed
+                total_steps     = $stepList.Count
+                results         = $results.ToArray()
+            }
+        }
+        $op = ([string]$rawOp).Trim().ToLowerInvariant()
+        if ($validOps -notcontains $op) {
+            return [pscustomobject]@{
+                ok              = $false
+                dry_run         = [bool]$DryRun
+                aborted_at      = $idx
+                reason          = 'unknown_op'
+                error           = "Unknown op '$op' at step $idx."
+                completed_steps = $completed
+                total_steps     = $stepList.Count
+                results         = $results.ToArray()
+            }
+        }
+
+        # Validate step parameters before checking foreground or executing
+        $normParams = [ordered]@{}
+        $validationError = $null
+        try {
+            switch ($op) {
+                { $_ -in @('click','double_click','right_click') } {
+                    $x = Get-BatchProp $step @('x') $null
+                    $y = Get-BatchProp $step @('y') $null
+                    if ($null -eq $x -or $null -eq $y) { throw "op '$op' requires 'x' and 'y'" }
+                    $normParams.x = [int]$x
+                    $normParams.y = [int]$y
+                    if ($op -eq 'double_click') {
+                        $normParams.button = 'Left'
+                        $normParams.count = 2
+                    }
+                    elseif ($op -eq 'right_click') {
+                        $normParams.button = 'Right'
+                        $normParams.count = 1
+                    }
+                    else {
+                        $b = [string](Get-BatchProp $step @('button') 'Left')
+                        $bTitle = (Get-Culture).TextInfo.ToTitleCase($b.ToLowerInvariant())
+                        if (@('Left','Right','Middle') -notcontains $bTitle) { throw "invalid button '$b'" }
+                        $normParams.button = $bTitle
+                        $cnt = [int](Get-BatchProp $step @('count') 1)
+                        if ($cnt -lt 1 -or $cnt -gt 10) { throw "invalid count '$cnt'" }
+                        $normParams.count = $cnt
+                    }
+                }
+                'move' {
+                    $x = Get-BatchProp $step @('x') $null
+                    $y = Get-BatchProp $step @('y') $null
+                    if ($null -eq $x -or $null -eq $y) { throw "op 'move' requires 'x' and 'y'" }
+                    $normParams.x = [int]$x
+                    $normParams.y = [int]$y
+                }
+                'drag' {
+                    $x1 = Get-BatchProp $step @('x1','from_x','fromX') $null
+                    $y1 = Get-BatchProp $step @('y1','from_y','fromY') $null
+                    $x2 = Get-BatchProp $step @('x2','to_x','toX') $null
+                    $y2 = Get-BatchProp $step @('y2','to_y','toY') $null
+                    if ($null -eq $x1 -or $null -eq $y1 -or $null -eq $x2 -or $null -eq $y2) {
+                        throw "op 'drag' requires x1, y1, x2, y2"
+                    }
+                    $dSteps = [int](Get-BatchProp $step @('steps') 15)
+                    if ($dSteps -lt 1 -or $dSteps -gt 200) { throw "drag steps must be 1..200" }
+                    $dur = [int](Get-BatchProp $step @('duration_ms','durationMs','duration') 0)
+                    if ($dur -lt 0 -or $dur -gt 10000) { throw "drag duration_ms must be 0..10000" }
+                    $sMs = [int](Get-BatchProp $step @('step_ms','stepMs') 12)
+                    if ($sMs -lt 0 -or $sMs -gt 1000) { throw "drag step_ms must be 0..1000" }
+                    $b = [string](Get-BatchProp $step @('button') 'Left')
+                    $bTitle = (Get-Culture).TextInfo.ToTitleCase($b.ToLowerInvariant())
+                    if (@('Left','Right','Middle') -notcontains $bTitle) { throw "invalid button '$b'" }
+                    $normParams.x1 = [int]$x1; $normParams.y1 = [int]$y1
+                    $normParams.x2 = [int]$x2; $normParams.y2 = [int]$y2
+                    $normParams.steps = $dSteps
+                    $normParams.duration_ms = $dur
+                    $normParams.step_ms = $sMs
+                    $normParams.button = $bTitle
+                }
+                'scroll' {
+                    $x = Get-BatchProp $step @('x') $null
+                    $y = Get-BatchProp $step @('y') $null
+                    if (($null -ne $x) -xor ($null -ne $y)) { throw "op 'scroll' requires both 'x' and 'y' if specifying coordinates" }
+                    if ($null -ne $x -and $null -ne $y) {
+                        $normParams.x = [int]$x
+                        $normParams.y = [int]$y
+                    }
+                    $normParams.notches = [int](Get-BatchProp $step @('notches','delta') 3)
+                    $normParams.horizontal = [bool](Get-BatchProp $step @('horizontal') $false)
+                }
+                'type' {
+                    $text = Get-BatchProp $step @('text') $null
+                    if ($null -eq $text) { throw "op 'type' requires 'text'" }
+                    $normParams.text = [string]$text
+                    $normParams.delay_ms = [int](Get-BatchProp $step @('delay_ms','delayMs','delay') 0)
+                    if ($normParams.delay_ms -lt 0 -or $normParams.delay_ms -gt 1000) { throw "type delay_ms must be 0..1000" }
+                }
+                'key' {
+                    $chord = Get-BatchProp $step @('chord','key','keys') $null
+                    if ([string]::IsNullOrWhiteSpace([string]$chord)) { throw "op 'key' requires 'chord'" }
+                    $chordStr = [string]$chord
+                    $tokens = @($chordStr -split '\+' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+                    if ($tokens.Count -eq 0) { throw "empty key chord" }
+                    foreach ($tk in $tokens) { [void](ConvertTo-ScreenVk -Token $tk) }
+                    $normParams.chord = $chordStr
+                    $normParams.hold_ms = [int](Get-BatchProp $step @('hold_ms','holdMs') 30)
+                    if ($normParams.hold_ms -lt 0 -or $normParams.hold_ms -gt 5000) { throw "key hold_ms must be 0..5000" }
+                }
+                'sleep' {
+                    $ms = [int](Get-BatchProp $step @('ms','milliseconds','duration_ms') 100)
+                    if ($ms -lt 0 -or $ms -gt 10000) { throw "sleep ms must be 0..10000" }
+                    $normParams.ms = $ms
+                }
+                'shot_grid' {
+                    $normParams.max_width = [int](Get-BatchProp $step @('max_width','maxWidth') $ShotGridMaxWidth)
+                    $normParams.quality = [int](Get-BatchProp $step @('quality') $ShotGridQuality)
+                    $normParams.grid_step = [int](Get-BatchProp $step @('grid_step','gridStep') $ShotGridStep)
+                    $outPath = Get-BatchProp $step @('output_path','outputPath','path') ''
+                    if ($outPath) { $normParams.output_path = [string]$outPath }
+                    $fmt = [string](Get-BatchProp $step @('format') 'jpg')
+                    if (@('jpg','png') -notcontains $fmt.ToLowerInvariant()) { throw "invalid shot_grid format '$fmt'" }
+                    $normParams.format = $fmt.ToLowerInvariant()
+                    $reg = Get-BatchProp $step @('region') $null
+                    if ($null -ne $reg) {
+                        $regArr = @($reg | ForEach-Object { [int]$_ })
+                        if ($regArr.Count -ne 4) { throw "shot_grid region must have 4 integers" }
+                        $normParams.region = $regArr
+                    }
+                }
+            }
+        }
+        catch {
+            $validationError = $_.Exception.Message
+        }
+
+        if ($validationError) {
+            return [pscustomobject]@{
+                ok              = $false
+                dry_run         = [bool]$DryRun
+                aborted_at      = $idx
+                reason          = 'invalid_step'
+                error           = $validationError
+                completed_steps = $completed
+                total_steps     = $stepList.Count
+                results         = $results.ToArray()
+            }
+        }
+
+        # Foreground window anti-misclick guard before every input-mutating step
+        if ($hasGuard -and ($mutatingOps -contains $op)) {
+            $actualHwnd = [long]0
+            $actualTitle = ''
+            if ($ForegroundProvider) {
+                $fgInfo = & $ForegroundProvider $idx $op
+                $actualHwnd = [long](Get-BatchProp $fgInfo @('Handle','hwnd','handle') 0)
+                $actualTitle = [string](Get-BatchProp $fgInfo @('Title','title') '')
+            }
+            else {
+                $actualHwnd = [ScreenOps.Native]::GetForeground()
+                if ($actualHwnd -ne 0) {
+                    $fgDesc = [ScreenOps.Native]::Describe($actualHwnd)
+                    $actualTitle = [string]$fgDesc.Title
+                }
+            }
+
+            $hwndMismatch = ($ExpectForegroundHwnd -gt 0) -and ($actualHwnd -ne $ExpectForegroundHwnd)
+            $titleMismatch = (-not [string]::IsNullOrEmpty($ExpectForegroundTitle)) -and (
+                [string]::IsNullOrEmpty($actualTitle) -or
+                ($actualTitle.IndexOf($ExpectForegroundTitle, [StringComparison]::OrdinalIgnoreCase) -lt 0)
+            )
+            if ($hwndMismatch -or $titleMismatch) {
+                return [pscustomobject]@{
+                    ok              = $false
+                    dry_run         = [bool]$DryRun
+                    aborted_at      = $idx
+                    reason          = 'foreground_mismatch'
+                    expected        = [pscustomobject]$expectedObj
+                    actual_hwnd     = $actualHwnd
+                    actual_title    = $actualTitle
+                    completed_steps = $completed
+                    total_steps     = $stepList.Count
+                    results         = $results.ToArray()
+                }
+            }
+        }
+
+        # Execute or simulate step
+        if ($DryRun) {
+            [void]$results.Add([pscustomobject]@{
+                index   = $idx
+                op      = $op
+                ok      = $true
+                dry_run = $true
+                params  = [pscustomobject]$normParams
+            })
+            $completed++
+            continue
+        }
+
+        try {
+            $stepOut = $null
+            switch ($op) {
+                { $_ -in @('click','double_click','right_click') } {
+                    $stepOut = Invoke-ScreenClick -X $normParams.x -Y $normParams.y -Button $normParams.button -Count $normParams.count
+                }
+                'move' {
+                    $stepOut = Set-ScreenCursor -X $normParams.x -Y $normParams.y
+                }
+                'drag' {
+                    $dp = @{
+                        FromX  = $normParams.x1
+                        FromY  = $normParams.y1
+                        ToX    = $normParams.x2
+                        ToY    = $normParams.y2
+                        Steps  = $normParams.steps
+                        StepMs = $normParams.step_ms
+                        Button = $normParams.button
+                    }
+                    if ($normParams.duration_ms -gt 0) { $dp.DurationMs = $normParams.duration_ms }
+                    $stepOut = Invoke-ScreenDrag @dp
+                }
+                'scroll' {
+                    $sp = @{ Notches = $normParams.notches; Horizontal = [bool]$normParams.horizontal }
+                    if ($normParams.Contains('x') -and $normParams.Contains('y')) {
+                        $sp.X = $normParams.x
+                        $sp.Y = $normParams.y
+                    }
+                    $stepOut = Invoke-ScreenScroll @sp
+                }
+                'type' {
+                    $stepOut = Send-ScreenText -Text $normParams.text -DelayMs $normParams.delay_ms
+                }
+                'key' {
+                    $stepOut = Send-ScreenKey -Chord $normParams.chord -HoldMs $normParams.hold_ms
+                }
+                'sleep' {
+                    Start-Sleep -Milliseconds $normParams.ms
+                    $stepOut = [pscustomobject]@{ Action = 'sleep'; Ms = $normParams.ms }
+                }
+                'shot_grid' {
+                    $gp = @{
+                        MaxWidth = $normParams.max_width
+                        Quality  = $normParams.quality
+                        GridStep = $normParams.grid_step
+                        Format   = $normParams.format
+                    }
+                    if ($normParams.Contains('output_path')) { $gp.OutputPath = $normParams.output_path }
+                    if ($normParams.Contains('region')) { $gp.Region = $normParams.region }
+                    $stepOut = Get-ScreenShotGrid @gp
+                }
+            }
+            [void]$results.Add([pscustomobject]@{
+                index  = $idx
+                op     = $op
+                ok     = $true
+                result = $stepOut
+            })
+            $completed++
+        }
+        catch {
+            return [pscustomobject]@{
+                ok              = $false
+                dry_run         = $false
+                aborted_at      = $idx
+                reason          = 'step_failed'
+                error           = $_.Exception.Message
+                completed_steps = $completed
+                total_steps     = $stepList.Count
+                results         = $results.ToArray()
+            }
+        }
+    }
+
+    $final = [ordered]@{
+        ok              = $true
+        dry_run         = [bool]$DryRun
+        completed_steps = $completed
+        total_steps     = $stepList.Count
+        results         = $results.ToArray()
+    }
+    if ($ReturnShotGrid) {
+        $gp = @{
+            MaxWidth = $ShotGridMaxWidth
+            Quality  = $ShotGridQuality
+            GridStep = $ShotGridStep
+        }
+        if ($ShotGridPath) { $gp.OutputPath = $ShotGridPath }
+        $shot = Get-ScreenShotGrid @gp
+        $final.shot_grid_path = $shot.path
+        $final.shot_grid = $shot
+    }
+    return [pscustomobject]$final
 }
 
 # ---------------------------------------------------------------------------
@@ -798,11 +833,9 @@ function Get-ScreenOcr {
         $bmp = [ScreenOps.Native]::CaptureScreen(0, 0, 0, 0)
     }
 
-    $ms = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $w = $bmp.Width; $h = $bmp.Height
+    $bytes = [ScreenOps.Native]::BitmapToPngBytes($bmp)
     $bmp.Dispose()
-    $bytes = $ms.ToArray(); $ms.Dispose()
 
     $ras = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
     $dw = New-Object Windows.Storage.Streams.DataWriter -ArgumentList $ras
@@ -925,35 +958,77 @@ function Invoke-ScreenClick {
 
 function Invoke-ScreenDrag {
     <#
-    .SYNOPSIS  Drag from one point to another with intermediate steps.
+    .SYNOPSIS  Drag from one point to another with smooth interpolated steps.
+    .EXAMPLE   Invoke-ScreenDrag -FromX 100 -FromY 200 -ToX 500 -ToY 200 -Steps 20 -DurationMs 300
+    .EXAMPLE   Invoke-ScreenDrag -X1 100 -Y1 200 -X2 500 -Y2 400 -Button Right -Steps 15
     #>
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param(
-        [Parameter(Mandatory)][int]$FromX,
-        [Parameter(Mandatory)][int]$FromY,
-        [Parameter(Mandatory)][int]$ToX,
-        [Parameter(Mandatory)][int]$ToY,
-        [int]$Steps = 15,
-        [int]$StepMs = 12
+        [Parameter(Mandatory)][Alias('X1')][int]$FromX,
+        [Parameter(Mandatory)][Alias('Y1')][int]$FromY,
+        [Parameter(Mandatory)][Alias('X2')][int]$ToX,
+        [Parameter(Mandatory)][Alias('Y2')][int]$ToY,
+        [ValidateRange(1, 200)][int]$Steps = 15,
+        [ValidateRange(0, 10000)][int]$DurationMs = 0,
+        [ValidateRange(0, 1000)][int]$StepMs = 12,
+        [ValidateSet('Left','Right','Middle')][string]$Button = 'Left'
     )
-    [ScreenOps.Native]::Drag($FromX, $FromY, $ToX, $ToY, $Steps, $StepMs)
-    return [pscustomobject]@{ Action = 'drag'; From = "$FromX,$FromY"; To = "$ToX,$ToY" }
+    $btn = switch ($Button) { 'Right' { 2 } 'Middle' { 3 } default { 1 } }
+    $effectiveStepMs = if ($PSBoundParameters.ContainsKey('DurationMs') -and $DurationMs -gt 0) {
+        [int][math]::Max(0, [math]::Round($DurationMs / [double]$Steps))
+    }
+    else {
+        $StepMs
+    }
+    if ($PSCmdlet.ShouldProcess("($FromX,$FromY) -> ($ToX,$ToY)", "Drag $Button ($Steps steps, ${effectiveStepMs}ms/step)")) {
+        [ScreenOps.Native]::Drag($FromX, $FromY, $ToX, $ToY, $btn, $Steps, $effectiveStepMs)
+    }
+    return [pscustomobject]@{
+        Action     = 'drag'
+        From       = "$FromX,$FromY"
+        To         = "$ToX,$ToY"
+        X1         = $FromX
+        Y1         = $FromY
+        X2         = $ToX
+        Y2         = $ToY
+        Steps      = $Steps
+        StepMs     = $effectiveStepMs
+        DurationMs = ($effectiveStepMs * $Steps)
+        Button     = $Button
+    }
 }
 
 function Invoke-ScreenScroll {
     <#
-    .SYNOPSIS  Scroll at a point. Positive notches scroll down / right.
+    .SYNOPSIS  Scroll at the current pointer or at explicit screen coordinates (supports negative multi-monitor coordinates).
     .EXAMPLE   Invoke-ScreenScroll -X 600 -Y 500 -Notches 3
+    .EXAMPLE   Invoke-ScreenScroll -X -500 -Y 200 -Notches -3 -Horizontal
     #>
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     param(
-        [int]$X = -1,
-        [int]$Y = -1,
-        [int]$Notches = 3,
+        [int]$X = 0,
+        [int]$Y = 0,
+        [Alias('Delta')][int]$Notches = 3,
         [switch]$Horizontal
     )
-    [ScreenOps.Native]::ScrollAt($X, $Y, $Notches, [bool]$Horizontal)
-    return [pscustomobject]@{ Action = 'scroll'; Notches = $Notches; Horizontal = [bool]$Horizontal }
+    $hasX = $PSBoundParameters.ContainsKey('X')
+    $hasY = $PSBoundParameters.ContainsKey('Y')
+    if ($hasX -xor $hasY) {
+        throw 'Invoke-ScreenScroll requires both -X and -Y when specifying coordinates.'
+    }
+    $moveFirst = $hasX -and $hasY
+    $targetDesc = if ($moveFirst) { "($X,$Y)" } else { 'current cursor' }
+    if ($PSCmdlet.ShouldProcess($targetDesc, "Scroll $Notches notches (horizontal=$([bool]$Horizontal))")) {
+        [ScreenOps.Native]::ScrollAt($X, $Y, $Notches, [bool]$Horizontal, $moveFirst)
+    }
+    return [pscustomobject]@{
+        Action     = 'scroll'
+        X          = $(if ($moveFirst) { $X } else { $null })
+        Y          = $(if ($moveFirst) { $Y } else { $null })
+        Pinpoint   = $moveFirst
+        Notches    = $Notches
+        Horizontal = [bool]$Horizontal
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -1198,9 +1273,9 @@ function Test-ScreenOps {
 }
 
 Export-ModuleMember -Function @(
-    'Get-ScreenShot','Get-ScreenWindow','Get-ScreenControl','Get-ScreenCursor',
+    'Get-ScreenShot','Get-ScreenShotGrid','Get-ScreenWindow','Get-ScreenControl','Get-ScreenCursor',
     'Get-ScreenOcr','Wait-ScreenWindow','Wait-ScreenText',
-    'Set-ScreenCursor','Invoke-ScreenClick','Invoke-ScreenDrag','Invoke-ScreenScroll',
+    'Set-ScreenCursor','Invoke-ScreenClick','Invoke-ScreenDrag','Invoke-ScreenScroll','Invoke-ScreenBatch',
     'Send-ScreenText','Send-ScreenKey','Set-ScreenValue',
     'Set-ScreenWindowState','Move-ScreenWindow','Test-ScreenOps'
 )

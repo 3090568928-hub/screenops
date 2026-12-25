@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 — 2026-12-26
+
+新增真实坐标网格截图、前台防误点原子批处理、平滑拖拽与多屏定点滚轮增强，并补齐非破坏性测试套件与可移植路径修复。
+
+**新功能**
+- `Get-ScreenShotGrid`（CLI `shot-grid` / `shot_grid`）：基于 .NET `System.Drawing` 的 `ScreenOps.Native.RenderGrid`，绘制半透明主网格（默认 `200px`）与辅助细线（默认 `100px`），即使按 `-MaxWidth` 缩放，仍标注**真实屏幕绝对像素坐标**；返回含 `path`、`screen_width`、`screen_height`、`image_width`、`image_height`、`scale`、`bytes` 等字段的结构化对象。
+- `Invoke-ScreenBatch`（CLI `batch`）：单次顺序执行最多 30 步 GUI 操作（支持 `click`、`double_click`、`right_click`、`move`、`drag`、`scroll`、`type`、`key`、`sleep`、`shot_grid`），支持 JSON 字符串或 `-StepsFile`、`-DryRun` 纯校验模拟与 `-ReturnShotGrid` 末尾附带网格截图。
+- **前台窗口防误点守卫**：每一步会改输入状态的动作前校验 `-ExpectForegroundHwnd` / `-ExpectForegroundTitle`；一旦焦点被弹窗或切屏抢走立即中止，返回 `{ ok: false, aborted_at, reason: "foreground_mismatch", expected, actual_hwnd, actual_title, completed_steps }`。
+- `Invoke-ScreenDrag` 增强：新增 `-X1/-Y1/-X2/-Y2` 别名、`-DurationMs`（自动换算每步延迟）、`-Button Left|Right|Middle`，并用 `try/finally` 保证异常时必定释放鼠标按键。
+- `Invoke-ScreenScroll` 增强：按显式传参判定定点滚动（支持多显示器负坐标），新增 `-Delta` 别名，支持 `SupportsShouldProcess` (`-WhatIf`)。
+
+**修复与对齐**
+- 模块版本（`ScreenOps.psd1` / `ScreenOps.psm1`）统一对齐为 `1.2.0`，导出函数扩展至 19 个。
+- 将 C# 原生与 UIA 封装层拆分为独立的 `ScreenOps/ScreenOpsNative.cs`（通过 `Add-Type -Path` 编译），结构更清晰并减少杀毒软件误报。
+- `setup.ps1`：移除硬编码个人目录路径，改用 `$env:LOCALAPPDATA`。
+- CLI `screenops.ps1`：防御 `-h` 布尔标志误解析为 `hwnd`，完善 `drag`/`scroll` 参数兼容。
+- 新增 `tests/test_v2_features.ps1` 非破坏性验证套件（零真实键鼠点击，覆盖网格缩放数学、30 步上限、DryRun、真实/模拟前台失配中止、拖拽/滚轮参数校验与 CLI JSON 输出）。
+
 ## 1.1.0 — 2026-12-09
 
 新增 `setup.ps1`:一次运行覆盖两条屏幕操作路线。

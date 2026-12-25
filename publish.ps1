@@ -44,7 +44,7 @@ param(
     [string]$Token,
     [string]$Owner,
     [string]$Repo = 'screenops',
-    [string]$Description = 'Windows screen operations for PowerShell 5.1+: capture, UIA control discovery, pointer/keyboard injection, built-in OCR. Zero dependencies.',
+    [string]$Description = 'Windows screen operations for PowerShell 5.1+: coordinate-grid capture, foreground-guarded atomic batch GUI, UIA control discovery, pointer/keyboard injection, built-in OCR. Zero dependencies.',
     [switch]$Private,
     [string]$Branch = 'main',
     [switch]$DryRun

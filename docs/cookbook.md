@@ -163,3 +163,43 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%USERPROFILE%\.screenops\sc
 ```
 
 计划任务里要勾选 **"只在用户登录时运行"**,否则没有交互式桌面,什么都点不到。
+
+## 13. 给多模态模型生成真实坐标网格截图
+
+```powershell
+# 截取全屏并缩放到 1280 宽；图上红线为 200px 主网格、青线为 100px 辅助线，
+# 所有刻度标签均显示真实物理屏幕坐标（即使缩放后也无需手动换算）
+$g = Get-ScreenShotGrid -OutputPath .\grid.jpg -MaxWidth 1280 -GridStep 200 -Quality 80
+$g | ConvertTo-Json
+# 返回: path, screen_width, screen_height, image_width, image_height, scale, bytes, origin_x, origin_y, grid_step, minor_step, format, source
+```
+
+CLI 一行版:
+
+```powershell
+screenops shot-grid -r 0,0,1280,720 -max-width 960 -grid-step 200 -quality 80 -o .\grid.jpg -json
+```
+
+## 14. 原子批处理 + 前台防误点守卫（最多 30 步）
+
+```powershell
+$target = Get-ScreenWindow -Title '记事本' | Select-Object -First 1
+$steps = @(
+    @{ op = 'click';  x = ($target.X + 200); y = ($target.Y + 200) }
+    @{ op = 'type';   text = 'batch ok' }
+    @{ op = 'scroll'; x = ($target.X + 200); y = ($target.Y + 200); notches = -2 }
+    @{ op = 'sleep';  ms = 120 }
+)
+
+# 先 dry-run 验证参数与前台守卫（不发送真实键鼠）
+Invoke-ScreenBatch -Steps $steps -ExpectForegroundHwnd $target.Handle -DryRun | ConvertTo-Json -Depth 6
+
+# 正式执行并在末尾返回一张网格截图；一旦切屏或弹窗抢走焦点立刻中止
+Invoke-ScreenBatch -Steps $steps -ExpectForegroundHwnd $target.Handle -ExpectForegroundTitle '记事本' -ReturnShotGrid | ConvertTo-Json -Depth 6
+```
+
+CLI 推荐走 `-steps-file`（避免 PowerShell 引号转义踩坑）:
+
+```powershell
+screenops batch -steps-file .\steps.json -expect-hwnd 123456 -dry-run -json
+```
