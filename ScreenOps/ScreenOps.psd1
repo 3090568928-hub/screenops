@@ -1,6 +1,6 @@
 ﻿@{
     RootModule        = 'ScreenOps.psm1'
-    ModuleVersion     = '1.2.0'
+    ModuleVersion     = '1.3.0'
     FileList          = @('ScreenOps.psd1', 'ScreenOps.psm1', 'ScreenOpsNative.cs')
     GUID              = 'b7c1e5a2-4f3d-4a91-9c6e-2d8f0a1b3c4e'
     Author            = '3090568928-hub'
@@ -40,7 +40,7 @@
             Tags       = @('windows', 'automation', 'gui', 'uiautomation', 'ocr', 'rpa', 'screenshot', 'grid', 'batch')
             ProjectUri = 'https://github.com/3090568928-hub/screenops'
             LicenseUri = 'https://github.com/3090568928-hub/screenops/blob/main/LICENSE'
-            ReleaseNotes = '1.2.0 - coordinate-grid capture (Get-ScreenShotGrid / shot-grid), foreground-guarded atomic batch GUI (Invoke-ScreenBatch / batch), smooth drag with -DurationMs and button options, explicit-coordinate pinpoint scroll supporting multi-monitor negative coordinates, portable setup.ps1 path fix.'
+            ReleaseNotes = '1.3.0 - add optional HTTP UIA Bridge v3 (bridge/) with physical takeover guard, privacy window blocking & fullscreen redaction, Win32 JobObject UIA timeout isolation, IsPassword redaction, and lock-bypassing voice barge-in control APIs (/stop, /state, /events, /resume).'
         }
     }
 }

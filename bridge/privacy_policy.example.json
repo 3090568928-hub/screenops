@@ -1,0 +1,29 @@
+{
+  "enabled": true,
+  "redact_password_fields": true,
+  "excluded_processes": [
+    "keepass.exe",
+    "keepassxc.exe",
+    "1password.exe",
+    "bitwarden.exe",
+    "enpass.exe",
+    "credentialuibroker.exe",
+    "consent.exe"
+  ],
+  "excluded_title_keywords": [
+    "1Password",
+    "Bitwarden",
+    "KeePass",
+    "Windows 安全中心",
+    "支付宝 - 付款",
+    "网银支付"
+  ],
+  "exempt_processes": [
+    "orca.exe",
+    "windowsterminal.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "code.exe"
+  ]
+}

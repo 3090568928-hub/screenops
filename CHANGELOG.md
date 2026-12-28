@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 — 2026-12-28
+
+新增可选的 HTTP UIA 控屏桥 v3（`bridge/`），在 100% 保留原有零依赖 PowerShell `ScreenOps` 模块兼容的同时，补齐物理接管瞬停、隐私窗口拦截打码、JobObject 超时隔离与低延迟语音打断控制底座。
+
+**新增（`bridge/`）**
+- `takeover_guard.py`：`WH_MOUSE_LL` / `WH_KEYBOARD_LL` 低级钩子，严格过滤注入事件（`LLMHF_INJECTED` / `LLKHF_INJECTED`）；物理鼠标累计移动 `>=12px`、鼠标按下、物理 `Esc`/按键即刻中止 `/batch` 或 `/drag_xy`（`human_takeover`）并异步释放 11 个修饰键。
+- `privacy_guard.py` + `privacy_policy.example.json`：按 `mtime_ns` 热加载隐私窗口黑名单与豁免列表；单窗口请求拦截返回 `privacy_excluded`，全屏/区域 `/shot` 与 `/shot_grid` 自动涂黑遮罩（`[PRIVACY REDACTED]`）并返回 `redacted_regions`。
+- `uia_helper.py`：基于 Win32 JobObject（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）隔离执行 `/dump` 并按 `timeout_ms` 回收子进程与孙进程树；识别 `IsPassword` 并脱敏为 `protected: true`, `n: "[PROTECTED]"`。
+- `http_bridge.py`：新增绕过执行锁 `LOCK` 的低延迟控制与观测路由 `POST /stop`、`GET /state`、`GET /events`（200 条环形事件队列）、`POST /resume`；`/health` 更新为 7 项 features；修复 token 文件未关闭的 `ResourceWarning`。
+- `fast_gui.py` / `bridge-client.ps1`：新增 `stop` / `state` / `events` CLI 子命令与 `Stop-Bridge` / `Get-BridgeState` / `Get-BridgeEvents` 函数。
+- `test_bridge_v2.py` / `test_bridge_v3.py`：离线单测全绿，默认仅允许 `127.0.0.1,::1` 且无硬编码本机路径或私钥。
+
 ## 1.2.0 — 2026-12-26
 
 新增真实坐标网格截图、前台防误点原子批处理、平滑拖拽与多屏定点滚轮增强，并补齐非破坏性测试套件与可移植路径修复。

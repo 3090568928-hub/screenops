@@ -5,6 +5,11 @@ diag-*.txt
 diag-*.png
 shots/
 *.log
+*.bak*
+__pycache__/
+*.pyc
+bridge/bridge_token.txt
+bridge/privacy_policy.json
 
 # editor
 .vscode/

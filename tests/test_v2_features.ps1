@@ -51,9 +51,9 @@ try {
     Write-Host ""
 
     # 1. Module metadata & exports
-    Check 'ModuleVersion is 1.2.0' {
+    Check 'ModuleVersion is >= 1.2.0 (1.3.0)' {
         $m = Get-Module ScreenOps
-        $m.Version.ToString() -eq '1.2.0'
+        $m.Version -ge [version]'1.2.0'
     }
 
     Check 'Exports all 19 functions including Get-ScreenShotGrid and Invoke-ScreenBatch' {

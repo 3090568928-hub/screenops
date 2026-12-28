@@ -129,3 +129,12 @@ screenops shot -w "安装向导" -o done.png
 - Do not reuse an `Index` from an earlier `tree` call.
 - Do not assume `-Window` focuses the edit field — it focuses the window.
 - Do not run input against the desktop while the user is actively typing elsewhere.
+
+## Optional HTTP UIA Bridge v3 (`bridge/`, v1.3.0)
+
+When using the optional authenticated HTTP bridge (`bridge/http_bridge.py`):
+- **Takeover stop**: physical mouse move `>=12px`, click, or `Esc` interrupts `/batch` and `/drag_xy` immediately (`human_takeover`) and releases modifiers.
+- **Privacy guard**: excluded password/security windows are blocked (`privacy_excluded`) and redacted (`[PRIVACY REDACTED]`) on fullscreen `/shot` and `/shot_grid`.
+- **JobObject UIA dump**: `/dump` defaults to isolated timeout execution with `IsPassword` redaction (`[PROTECTED]`).
+- **Voice barge-in APIs** (bypass execution lock): `POST /stop`, `GET /state`, `GET /events?since=0&limit=100`, `POST /resume`.
+

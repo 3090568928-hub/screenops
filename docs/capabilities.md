@@ -96,3 +96,23 @@ ScreenOps runs with the caller's token. It cannot:
 
 It does not: modify the registry beyond the optional user `Path`, install
 services, or write outside the user profile.
+
+## Optional HTTP UIA Bridge v3 (`bridge/`, v1.3.0)
+
+In addition to the zero-dependency PowerShell module, `bridge/` provides an
+optional loopback-only authenticated Python HTTP server (`http_bridge.py`) with:
+
+- **Physical takeover guard** (`takeover_guard.py`): `WH_MOUSE_LL` / `WH_KEYBOARD_LL`
+  hooks filtering out injected input (`LLMHF_INJECTED` / `LLKHF_INJECTED`);
+  physical displacement `>= 12px`, click, `Esc`, or keypress interrupts active
+  `/batch` and `/drag_xy` runs and releases 11 modifier keys.
+- **Privacy guard** (`privacy_guard.py`, `privacy_policy.example.json`):
+  hot-reloaded process/title blacklist with terminal/editor exemptions, blocking
+  direct excluded-window requests (`privacy_excluded`) and blacking out
+  overlapping excluded windows in fullscreen captures (`redacted_regions`).
+- **UIA JobObject isolation** (`uia_helper.py`): runs `/dump` in a child process
+  assigned to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with
+  clamped `timeout_ms` (`500..15000`) and `IsPassword` redaction (`[PROTECTED]`).
+- **Voice barge-in APIs**: lock-bypassing `POST /stop`, `GET /state`,
+  `GET /events` (200-entry ring buffer), and `POST /resume`.
+

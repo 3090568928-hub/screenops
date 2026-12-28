@@ -378,6 +378,10 @@ screenops windows -json | ConvertFrom-Json | Where-Object Process -eq 'notepad'
 screenops ocr -w "记事本" -json
 ```
 
+### 可选：HTTP UIA Bridge v3（`bridge/`，v1.3.0 新增）
+
+如需常驻鉴权 HTTP 控制通道（支持物理键鼠瞬停、隐私窗口拦截与全屏打码、Win32 JobObject 超时隔离及低延迟语音打断接口 `/stop` `/state` `/events` `/resume`），参见 [bridge/README.md](bridge/README.md)。默认仅允许本机回环 `127.0.0.1,::1`，不改变原有零依赖 PowerShell `ScreenOps` 模块的任何用法。
+
 ---
 
 ## 许可
