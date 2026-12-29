@@ -6,13 +6,18 @@
 #   set $env:BRIDGE_RISK_GATE='off' to skip the gate for a batch script.
 
 $script:BridgeBase = if ($env:UIA_BRIDGE_BASE) { $env:UIA_BRIDGE_BASE } else { 'http://127.0.0.1:8799' }
-$script:BridgeTokenFile = @(
-    (Join-Path $PSScriptRoot 'bridge_token.txt'),
-    (Join-Path $env:USERPROFILE 'Documents\deepseek-harness\default-workspace\tools\uia-bridge\bridge_token.txt'),
-    (Join-Path $env:USERPROFILE '.dsh\mcp-uia\bridge_token.txt')
-) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $script:BridgeTokenFile) { throw 'bridge_token.txt not found' }
-$script:BridgeToken = (Get-Content -LiteralPath $script:BridgeTokenFile -Raw).Trim()
+if ($env:BRIDGE_TOKEN) {
+    $script:BridgeToken = $env:BRIDGE_TOKEN.Trim()
+} elseif ($env:UIA_BRIDGE_TOKEN) {
+    $script:BridgeToken = $env:UIA_BRIDGE_TOKEN.Trim()
+} else {
+    $tokenCandidates = @()
+    if ($env:SCREENOPS_TOKEN_FILE) { $tokenCandidates += $env:SCREENOPS_TOKEN_FILE }
+    $tokenCandidates += (Join-Path $PSScriptRoot '.screenops_token')
+    $script:BridgeTokenFile = $tokenCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    if (-not $script:BridgeTokenFile) { throw '.screenops_token not found (set BRIDGE_TOKEN / UIA_BRIDGE_TOKEN or SCREENOPS_TOKEN_FILE)' }
+    $script:BridgeToken = (Get-Content -LiteralPath $script:BridgeTokenFile -Raw).Trim()
+}
 
 function Invoke-BridgeGate {
     param(
@@ -85,10 +90,9 @@ function Invoke-BridgeGate {
         '/activate' { $action = 'focus'; $target = "hwnd=$($Body.hwnd)" }
     }
     $rg = ''
-    $cands = @(
-        (Join-Path $PSScriptRoot '..\risk-gate.ps1'),
-        (Join-Path $env:USERPROFILE 'Documents\deepseek-harness\default-workspace\tools\risk-gate.ps1')
-    )
+    $cands = @()
+    if ($env:BRIDGE_RISK_GATE_SCRIPT) { $cands += $env:BRIDGE_RISK_GATE_SCRIPT }
+    $cands += (Join-Path $PSScriptRoot '..\risk-gate.ps1')
     foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { $rg = (Resolve-Path -LiteralPath $c).Path; break } }
     if (-not $rg) { throw 'BRIDGE_RISK_GATE: risk-gate.ps1 not found (set BRIDGE_RISK_GATE=off to bypass)' }
     $allow = $Approved -or ("$env:BRIDGE_RISK_APPROVED" -eq '1')
@@ -382,7 +386,7 @@ function Resolve-BridgeTarget {
             }
         } catch { }
     }
-    $py = Join-Path $env:USERPROFILE '.dsh\mcp-uia\.venv\Scripts\python.exe'
+    $py = if ($env:SCREENOPS_PYTHON) { $env:SCREENOPS_PYTHON } else { 'python' }
     $script = Join-Path $PSScriptRoot '..\vision\vision-recognize.py'
     if (-not (Test-Path -LiteralPath $py) -or -not (Test-Path -LiteralPath $script)) {
         return [pscustomobject]@{
@@ -462,7 +466,10 @@ function Click-BridgeTarget {
     # risk-gate on the semantic target before any vision-fallback click
     if ("$env:BRIDGE_RISK_GATE" -ne 'off') {
         $rg = ''
-        foreach ($c in @((Join-Path $PSScriptRoot '..\risk-gate.ps1'), (Join-Path $env:USERPROFILE 'Documents\deepseek-harness\default-workspace\tools\risk-gate.ps1'))) {
+        $rgCands = @()
+        if ($env:BRIDGE_RISK_GATE_SCRIPT) { $rgCands += $env:BRIDGE_RISK_GATE_SCRIPT }
+        $rgCands += (Join-Path $PSScriptRoot '..\risk-gate.ps1')
+        foreach ($c in $rgCands) {
             if ($c -and (Test-Path -LiteralPath $c)) { $rg = (Resolve-Path -LiteralPath $c).Path; break }
         }
         if (-not $rg) { throw 'BRIDGE_RISK_GATE: risk-gate.ps1 not found (set BRIDGE_RISK_GATE=off to bypass)' }

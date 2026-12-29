@@ -177,4 +177,4 @@ if ($failed.Count -gt 0) {
 }
 Write-Host ""
 Write-Host "Install on a target machine with:" -ForegroundColor Cyan
-Write-Host "  irm https://raw.githubusercontent.com/$Owner/$Repo/$Branch/get-screenops.ps1 | iex"
+Write-Host "  Invoke-WebRequest https://raw.githubusercontent.com/$Owner/$Repo/$Branch/get-screenops.ps1 -OutFile .\get-screenops.ps1; .\get-screenops.ps1 -AddToPath"

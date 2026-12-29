@@ -332,7 +332,7 @@ class TestBridgeV2(unittest.TestCase):
     def test_08_http_and_fast_gui_cli(self):
         old_token = self.hb.TOKEN
         old_allowed = self.hb.ALLOWED
-        self.hb.TOKEN = "test-ephemeral-token-only"
+        self.hb.TOKEN = "dummy-ephemeral-token-only"
         self.hb.ALLOWED = {"127.0.0.1", "::1"}
 
         def fake_grab(hwnd, region, printwindow, desktop):
@@ -345,7 +345,7 @@ class TestBridgeV2(unittest.TestCase):
         try:
             env = os.environ.copy()
             env["UIA_BRIDGE_BASE"] = f"http://127.0.0.1:{port}"
-            env["UIA_BRIDGE_TOKEN"] = "test-ephemeral-token-only"
+            env["UIA_BRIDGE_TOKEN"] = "dummy-ephemeral-token-only"
             env["PYTHONIOENCODING"] = "utf-8"
             with tempfile.TemporaryDirectory() as td, \
                  mock.patch.object(self.hb.uia, "_grab", side_effect=fake_grab), \
@@ -433,7 +433,7 @@ class TestBridgeV2(unittest.TestCase):
     def test_10_bridge_client_get_bridge_shot_paths(self):
         old_token = self.hb.TOKEN
         old_allowed = self.hb.ALLOWED
-        self.hb.TOKEN = "test-ephemeral-token-only"
+        self.hb.TOKEN = "dummy-ephemeral-token-only"
         self.hb.ALLOWED = {"127.0.0.1", "::1"}
 
         def fake_grab(hwnd, region, printwindow, desktop):
@@ -456,7 +456,7 @@ class TestBridgeV2(unittest.TestCase):
                     "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
                     f"Set-Location -LiteralPath '{td}';"
                     f". '{BRIDGE_CLIENT_PS1}';"
-                    "$script:BridgeToken='test-ephemeral-token-only';"
+                    "$script:BridgeToken='dummy-ephemeral-token-only';"
                     f"$script:BridgeBase='http://127.0.0.1:{port}';"
                     f"$p1 = Get-BridgeShot -OutFile '{abs_existing}' | Select-Object -Last 1;"
                     f"$p2 = Get-BridgeShot -OutFile '{abs_nested}' | Select-Object -Last 1;"

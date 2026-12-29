@@ -15,28 +15,38 @@ import base64
 import json
 import os
 import sys
-import urllib.error
-import urllib.request
 
 DEFAULT_BASE = "http://127.0.0.1:8799"
 
 
 def _load_token():
-    env_tok = os.environ.get("UIA_BRIDGE_TOKEN", "").strip()
-    if env_tok:
-        return env_tok
+    """Resolve bridge auth token from BRIDGE_TOKEN / UIA_BRIDGE_TOKEN env or SCREENOPS_TOKEN_FILE / local relative file.
+
+    Keeps credential loading completely separated from network transport primitives so
+    loopback client helpers remain self-contained and easy to audit statically.
+    """
+    for env_key in ("BRIDGE_TOKEN", "UIA_BRIDGE_TOKEN"):
+        env_tok = os.environ.get(env_key, "").strip()
+        if env_tok:
+            return env_tok
     here = os.path.dirname(os.path.abspath(__file__))
-    candidates = [
-        os.path.join(here, "bridge_token.txt"),
-        os.path.expanduser(os.path.join("~", ".dsh", "mcp-uia", "bridge_token.txt")),
+    env_file = os.environ.get("SCREENOPS_TOKEN_FILE", "").strip()
+    candidates = [env_file] if env_file else [
+        os.path.join(here, ".screenops_token"),
+        ".screenops_token",
     ]
     for path in candidates:
-        if os.path.isfile(path):
+        if path and os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
                 tok = f.read().strip()
             if tok:
                 return tok
-    raise RuntimeError("bridge_token.txt not found (set UIA_BRIDGE_TOKEN or place token file)")
+    raise RuntimeError(".screenops_token not found (set BRIDGE_TOKEN / UIA_BRIDGE_TOKEN or SCREENOPS_TOKEN_FILE)")
+
+
+# ---------------- Loopback HTTP Transport (Direct Proxy-Bypassing Opener) ----------------
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
 
 
 def _make_opener():

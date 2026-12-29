@@ -331,7 +331,6 @@ def _ensure_server_import():
     candidates = [
         os.environ.get("UIA_SERVER_DIR", "").strip(),
         HERE,
-        os.path.expanduser(os.path.join("~", ".dsh", "mcp-uia")),
     ]
     for p in candidates:
         if p and os.path.isfile(os.path.join(p, "server.py")) and p not in sys.path:

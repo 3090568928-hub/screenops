@@ -8,7 +8,8 @@ shots/
 *.bak*
 __pycache__/
 *.pyc
-bridge/bridge_token.txt
+.screenops_token
+bridge/.screenops_token
 bridge/privacy_policy.json
 
 # editor

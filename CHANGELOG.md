@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0 — 2026-12-29
+
+新增纯标准库语音控屏 v3 闭环组件（`voice/`）与无焦自动隐身 Win32 Fluent 状态浮窗，并完成全仓令牌路径脱敏与静态安全加固。
+
+**新增（`voice/` 与 `tests/test_voice_*.py`）**
+- `voice/bridge_v3_client.py`：仅限回环（`127.0.0.1` / `localhost` / `::1`）的低延迟 HTTP 客户端，直连绕过系统代理；按 `BRIDGE_TOKEN` / `UIA_BRIDGE_TOKEN` → `SCREENOPS_TOKEN_FILE` → 相对路径 `bridge/.screenops_token` 顺序加载凭证，`_RedactedSecret` 保证日志/异常/`repr` 零令牌泄漏；`resume()` 先核验 `/state` 仅在 `paused=true` 时调用 `/resume`。
+- `voice/safety_guard.py`：四道桌面控屏安全护栏（全屏/游戏免打扰只播报不执行、高危动词 `8s` 二次确认 + 网络代理启停硬禁令、`ExecutionBudget` 最多 `3` 步/`10s` 超限自动 `/stop` 熔断、ASR 去标点 `<2` 字与置信度 `<0.5` 过滤），支持通过外部 JSON 策略或 API 动态扩展规则。
+- `voice/instant_match.py`：通用化中英双语高频桌面短路词匹配（急停、确认/取消/恢复、音频输出切换、音量增减/静音/百分比、显示桌面/窗口切换、翻页滚轮、`再来一次`/`again` 重复与快捷键），支持 `extra_rules` 扩展。
+- `voice/voice_hud.py`：零第三方依赖纯 Win32 GDI 分层浮窗，严格锁定 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED`（禁用 `WS_EX_TOPMOST`）与 `SW_SHOWNOACTIVATE` / `MA_NOACTIVATE`；默认开启 `--auto-hide`（空闲 `--idle-hide-s 3.0` 秒后 `SW_HIDE` 彻底隐身，游戏态默认隐藏、语音显式唤醒短暂提示 `2.0` 秒“游戏静默中”，进入 `listening` / `executing` / `stopped` 或完成反馈时即时无焦浮现）。
+- `tests/test_voice_client_and_guard.py`、`tests/test_voice_instant_match.py`、`tests/test_voice_hud.py`：纯离线全量单测套件（随机回环端口 Mock，零外部服务依赖）。
+
+**安全与脱敏加固**
+- `bridge/` 客户端与服务端默认令牌文件统一收敛为 `BRIDGE_TOKEN` / `UIA_BRIDGE_TOKEN` / `SCREENOPS_TOKEN_FILE` 或仓内相对路径 `.screenops_token`，移除本机用户目录耦合路径。
+- 安装引导示例改为先落盘 `get-screenops.ps1` 再显式执行，避免远端流直接管道进 `Invoke-Expression`。
+
 ## 1.3.0 — 2026-12-28
 
 新增可选的 HTTP UIA 控屏桥 v3（`bridge/`），在 100% 保留原有零依赖 PowerShell `ScreenOps` 模块兼容的同时，补齐物理接管瞬停、隐私窗口拦截打码、JobObject 超时隔离与低延迟语音打断控制底座。

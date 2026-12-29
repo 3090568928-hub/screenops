@@ -76,12 +76,13 @@ screenops ocr -w "记事本" -text                # 把窗口文字读成文本
 
 装完重启 DSH(新插件需要重新加载),然后新开一个 PowerShell 窗口。
 
-### 方式一:一条命令(只装 ScreenOps)
+### 方式一:下载引导脚本安装(只装 ScreenOps)
 
-在目标机 PowerShell 里:
+在目标机 PowerShell 里下载引导脚本并执行:
 
 ```powershell
-irm https://raw.githubusercontent.com/3090568928-hub/screenops/main/get-screenops.ps1 | iex
+Invoke-WebRequest https://raw.githubusercontent.com/3090568928-hub/screenops/main/get-screenops.ps1 -OutFile .\get-screenops.ps1
+.\get-screenops.ps1 -AddToPath
 ```
 
 它会下载仓库 zip、解压到 `%USERPROFILE%\screenops`、执行安装、跑自检。
@@ -381,6 +382,19 @@ screenops ocr -w "记事本" -json
 ### 可选：HTTP UIA Bridge v3（`bridge/`，v1.3.0 新增）
 
 如需常驻鉴权 HTTP 控制通道（支持物理键鼠瞬停、隐私窗口拦截与全屏打码、Win32 JobObject 超时隔离及低延迟语音打断接口 `/stop` `/state` `/events` `/resume`），参见 [bridge/README.md](bridge/README.md)。默认仅允许本机回环 `127.0.0.1,::1`，不改变原有零依赖 PowerShell `ScreenOps` 模块的任何用法。
+
+### 可选：语音控屏 v3 闭环组件（`voice/`，v1.4.0 新增）
+
+基于纯 Python 标准库（+ Win32 `ctypes`）的桌面语音控屏闭环套件，零第三方 Python 依赖，直接对接 `bridge/` 回环鉴权接口（详见 [voice/README.md](voice/README.md)）：
+
+- **`voice/bridge_v3_client.py`**：仅限本机回环（`127.0.0.1` / `localhost` / `::1`）且直连绕过系统代理的低延迟客户端；默认读取 `BRIDGE_TOKEN` / `SCREENOPS_TOKEN_FILE` 或相对路径 `bridge/.screenops_token`，内置 `_RedactedSecret` 杜绝令牌外泄；`/resume` 强制先查 `/state` 且仅在 `paused=true` 时放行。
+- **`voice/safety_guard.py`**：四道强制安全边界（支持外部 JSON 策略扩展）：
+  1. **全屏/游戏免打扰守卫**：前景窗口全屏覆盖显示器（排除桌面与任务栏外壳）或命中游戏进程时仅播报不注入任何键鼠/切窗动作；
+  2. **高危动词二次确认与代理硬禁令**：关机/重启/删除/清空/格式化/释放显存/结束进程单句绝不直跑，需 `8` 秒内二次确认；系统网络代理/隧道启停指令始终硬拒绝（即使确认也不执行）；
+  3. **多步执行熔断器（`ExecutionBudget`）**：单轮上限 `3` 步且总时长 `<= 10` 秒，超限立即触发 `/stop` 熔断；
+  4. **ASR 转写置信度与短词过滤**：自动丢弃空文本、去标点后 `< 2` 字或置信度 `< 0.5` 的噪声识别。
+- **`voice/instant_match.py`**：中英双语高频桌面控制短路词解析（紧急停止、音频输出设备切换、音量调节、切窗/显示桌面、翻页滚轮、`再来一次`/`again` 重复与常用快捷键）。
+- **`voice/voice_hud.py`**：纯 Win32 GDI 分层浮窗（兼容 `pythonw.exe` 无控制台托管），严格锁定 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED`（严禁 `WS_EX_TOPMOST`）与 `SW_SHOWNOACTIVATE` / `MA_NOACTIVATE`，绝不抢焦点；默认空闲 `3.0` 秒自动 `SW_HIDE` 隐身，游戏态默认隐藏（仅显式唤醒时短暂提示 `2.0` 秒“游戏静默中”），进入录音/执行/急停或刚完成指令反馈时即时无焦浮现。
 
 ---
 

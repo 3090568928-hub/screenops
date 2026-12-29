@@ -32,7 +32,7 @@
     agent on this machine can drive the desktop the same way.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/3090568928-hub/screenops/main/get-screenops.ps1 | iex
+    Invoke-WebRequest https://raw.githubusercontent.com/3090568928-hub/screenops/main/get-screenops.ps1 -OutFile .\get-screenops.ps1; .\get-screenops.ps1 -AddToPath
 
 .EXAMPLE
     .\get-screenops.ps1 -AddToPath

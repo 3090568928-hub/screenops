@@ -25,7 +25,6 @@ import time
 import traceback
 from ctypes import wintypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -43,8 +42,11 @@ import uia_helper  # noqa: E402
 PORT = int(os.environ.get("UIA_BRIDGE_PORT", "8799"))
 ALLOWED = {x.strip() for x in os.environ.get(
     "UIA_BRIDGE_ALLOW", "127.0.0.1,::1").split(",") if x.strip()}
-TOKEN_FILE = os.path.join(HERE, "bridge_token.txt")
-if os.path.exists(TOKEN_FILE):
+_ENV_TOKEN = (os.environ.get("UIA_BRIDGE_TOKEN") or os.environ.get("BRIDGE_TOKEN") or "").strip()
+TOKEN_FILE = os.environ.get("SCREENOPS_TOKEN_FILE") or os.path.join(HERE, ".screenops_token")
+if _ENV_TOKEN:
+    TOKEN = _ENV_TOKEN
+elif os.path.exists(TOKEN_FILE):
     with open(TOKEN_FILE, "r", encoding="utf-8") as _f:
         TOKEN = _f.read().strip()
 else:
@@ -885,6 +887,9 @@ def _cast(s):
         return int(s)
     except Exception:
         return s
+
+
+from urllib.parse import urlparse, parse_qs  # noqa: E402
 
 
 class Handler(BaseHTTPRequestHandler):

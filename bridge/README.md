@@ -17,7 +17,7 @@ Optional Python HTTP bridge (stdlib + `ctypes` + Pillow) that exposes interactiv
 
 1. Copy `privacy_policy.example.json` to `privacy_policy.json` and customize if needed.
 2. Provide your UIA backend `server.py` directory via `UIA_SERVER_DIR` (or place next to `http_bridge.py`).
-3. Configure auth & allowlist via environment variables (defaults to loopback `127.0.0.1,::1` and auto-generates `bridge_token.txt` if absent):
+3. Configure auth & allowlist via environment variables (defaults to loopback `127.0.0.1,::1` and auto-generates `.screenops_token` or reads `SCREENOPS_TOKEN_FILE` if `UIA_BRIDGE_TOKEN` / `BRIDGE_TOKEN` is unset):
    ```powershell
    $env:UIA_BRIDGE_PORT  = '8799'
    $env:UIA_BRIDGE_ALLOW = '127.0.0.1,::1'
