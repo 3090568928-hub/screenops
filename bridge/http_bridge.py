@@ -14,6 +14,7 @@
 import base64
 import collections
 import ctypes
+import hmac
 import inspect
 import io
 import json
@@ -39,6 +40,7 @@ import privacy_guard  # noqa: E402
 import takeover_guard  # noqa: E402
 import uia_helper  # noqa: E402
 
+BIND_HOST = (os.environ.get("UIA_BRIDGE_HOST") or "127.0.0.1").strip() or "127.0.0.1"
 PORT = int(os.environ.get("UIA_BRIDGE_PORT", "8799"))
 ALLOWED = {x.strip() for x in os.environ.get(
     "UIA_BRIDGE_ALLOW", "127.0.0.1,::1").split(",") if x.strip()}
@@ -49,6 +51,8 @@ if _ENV_TOKEN:
 elif os.path.exists(TOKEN_FILE):
     with open(TOKEN_FILE, "r", encoding="utf-8") as _f:
         TOKEN = _f.read().strip()
+    if not TOKEN:
+        raise SystemExit(f"FATAL: empty bridge token file {TOKEN_FILE!r}; refusing to start unauthenticated bridge.")
 else:
     TOKEN = secrets.token_hex(20)
     with open(TOKEN_FILE, "w", encoding="utf-8") as _f:
@@ -910,7 +914,8 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_address[0]
         if ip not in ALLOWED:
             return "ip_not_allowed"
-        if self.headers.get("X-Bridge-Token", "") != TOKEN:
+        provided = self.headers.get("X-Bridge-Token") or ""
+        if not TOKEN or not provided or not hmac.compare_digest(provided, TOKEN):
             return "bad_token"
         return None
 
@@ -950,7 +955,6 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "pid": os.getpid(),
                 "session": sid.value,
-                "user": os.environ.get("USERNAME"),
                 "port": PORT,
                 "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "features": list(FEATURES),
@@ -1010,8 +1014,8 @@ def main():
     sid = wintypes.DWORD(0)
     kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sid))
     hooks_ok = TAKEOVER.start(enable_hooks=True)
-    log("bridge start pid=%d session=%d port=%d hooks=%s" % (os.getpid(), sid.value, PORT, hooks_ok))
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    log("bridge start pid=%d session=%d host=%s port=%d hooks=%s" % (os.getpid(), sid.value, BIND_HOST, PORT, hooks_ok))
+    srv = ThreadingHTTPServer((BIND_HOST, PORT), Handler)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
