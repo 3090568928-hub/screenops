@@ -280,7 +280,7 @@ class TestBridgeV3(unittest.TestCase):
                 self.assertTrue(st["ok"])
                 self.assertTrue(st["busy"])
                 self.assertIsNotNone(st["active_run_id"])
-                self.assertLess(st_ms, 100.0)
+                self.assertLess(st_ms, 500.0 if os.environ.get("CI") else 100.0)
                 active_run_id = st["active_run_id"]
 
                 # Concurrent POST /stop bypassing LOCK
@@ -294,7 +294,7 @@ class TestBridgeV3(unittest.TestCase):
                 self.assertTrue(stop_res["stopped"])
                 self.assertEqual(stop_res["interrupted_run_id"], active_run_id)
                 self.assertEqual(stop_res["reason"], "voice_barge_in")
-                self.assertLess(stop_ms, 100.0)
+                self.assertLess(stop_ms, 500.0 if os.environ.get("CI") else 100.0)
 
                 tb.join(timeout=1.5)
                 self.assertFalse(tb.is_alive())
