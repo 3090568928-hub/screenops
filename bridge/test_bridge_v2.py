@@ -72,11 +72,28 @@ class TestBridgeV2(unittest.TestCase):
     def setUpClass(cls):
         cls.hb, cls.fake_uia = _load_bridge_offline(ONLINE_BRIDGE)
 
+    def setUp(self):
+        p_info = mock.patch.object(
+            self.hb.privacy_guard,
+            "get_window_info",
+            return_value={
+                "hwnd": 0, "title": "", "pid": 0, "process": "",
+                "rect": [0, 0, 0, 0], "visible": False, "cloaked": False,
+            },
+        )
+        p_enum = mock.patch.object(self.hb.privacy_guard, "enum_visible_windows", return_value=[])
+        p_info.start()
+        p_enum.start()
+        self.addCleanup(p_info.stop)
+        self.addCleanup(p_enum.stop)
+
     def test_01_syntax_and_import(self):
-        for p in (ONLINE_BRIDGE, WORKSPACE_BRIDGE, FAST_GUI):
-            with open(p, "r", encoding="utf-8") as f:
-                ast.parse(f.read(), filename=p)
-            py_compile.compile(p, doraise=True)
+        with tempfile.TemporaryDirectory() as td:
+            for p in (ONLINE_BRIDGE, WORKSPACE_BRIDGE, FAST_GUI):
+                with open(p, "r", encoding="utf-8") as f:
+                    ast.parse(f.read(), filename=p)
+                cfile = os.path.join(td, os.path.basename(p) + "c")
+                py_compile.compile(p, cfile=cfile, doraise=True)
         self.assertTrue(callable(self.hb.shot_grid))
         self.assertTrue(callable(self.hb.batch))
         self.assertTrue(callable(self.hb.drag_xy))

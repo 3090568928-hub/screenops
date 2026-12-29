@@ -1,0 +1,33 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Pillow for bridge image tests
+        run: python -m pip install --disable-pip-version-check pillow
+      - name: Byte-compile Python sources
+        run: python -B -m compileall -q bridge voice tests
+      - name: Offline unit tests (bridge v2/v3)
+        run: python -B -m unittest discover -s bridge -p "test_*.py" -v
+      - name: Offline unit tests (voice v3)
+        run: python -B -m unittest discover -s tests -p "test_*.py" -v
+      - name: Offline non-destructive PowerShell tests (ScreenOps v1.2+)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test_v2_features.ps1

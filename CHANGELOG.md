@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.1 — 2026-12-29
+
+新增 GitHub Actions Windows 离线 CI 工作流（`.github/workflows/ci.yml`），覆盖 Python 3.12 字节编译、bridge v2/v3 离线单测、voice v3 离线单测与 PowerShell 非破坏性单测（共 70 项，其中 2 项外部可选集成用例按环境跳过）。
+
+**测试稳定性修复**
+- `bridge/test_bridge_v2.py`、`bridge/test_bridge_v3.py`：在非隐私用例中 mock `privacy_guard.get_window_info`（及 `enum_visible_windows`），避免宿主机前台窗口触发 `privacy_excluded` 造成误报；`py_compile.compile` 改写临时目录 `cfile`，避免 `-B` 模式下产生 `__pycache__`。
+
 ## 1.4.0 — 2026-12-29
 
 新增纯标准库语音控屏 v3 闭环组件（`voice/`）与无焦自动隐身 Win32 Fluent 状态浮窗，并完成全仓令牌路径脱敏与静态安全加固。

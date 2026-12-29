@@ -116,10 +116,12 @@ class TestBridgeV3(unittest.TestCase):
         self.hb._set_active(False)
 
     def test_01_syntax_compile_bom_and_struct_sizes(self):
-        for p in (HTTP_BRIDGE, FAST_GUI, TAKEOVER_PY, PRIVACY_PY, UIA_HELPER_PY):
-            with open(p, "r", encoding="utf-8") as f:
-                ast.parse(f.read(), filename=p)
-            py_compile.compile(p, doraise=True)
+        with tempfile.TemporaryDirectory() as td:
+            for p in (HTTP_BRIDGE, FAST_GUI, TAKEOVER_PY, PRIVACY_PY, UIA_HELPER_PY):
+                with open(p, "r", encoding="utf-8") as f:
+                    ast.parse(f.read(), filename=p)
+                cfile = os.path.join(td, os.path.basename(p) + "c")
+                py_compile.compile(p, cfile=cfile, doraise=True)
         with open(BRIDGE_CLIENT_PS1, "rb") as f:
             self.assertEqual(f.read(3), b"\xef\xbb\xbf", "bridge-client.ps1 must keep UTF-8 BOM")
         if ctypes.sizeof(ctypes.c_void_p) == 8:
@@ -250,7 +252,9 @@ class TestBridgeV3(unittest.TestCase):
         t_srv = threading.Thread(target=srv.serve_forever, daemon=True)
         t_srv.start()
         try:
-            with mock.patch.object(takeover_guard, "release_modifiers", return_value=11):
+            with mock.patch.object(self.hb.privacy_guard, "get_window_info",
+                                   return_value={"hwnd": 0, "title": "", "pid": 0, "process": "", "rect": [0, 0, 0, 0], "visible": False, "cloaked": False}), \
+                 mock.patch.object(takeover_guard, "release_modifiers", return_value=11):
                 batch_holder = {}
 
                 def _do_batch():
