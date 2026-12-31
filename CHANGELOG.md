@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0 — 2027-01-01
+
+增强 `bridge/` 后台输入与低打扰控屏能力，修复跨模块 `SendInput` 签名冲突并补齐 P0 离线单测套件，同时完整保留既有回环安全加固与 CI 稳定性补丁。
+
+**新增与增强**
+- `bridge/bg_input.py`（新增）：提供后台/低打扰输入能力（`bg_input` / `brief_focus`），支持按 `UIA_BRIDGE_P0_ENABLED` 环境变量开关（默认启用）。
+- `bridge/http_bridge.py`：集成 `bg_input` 与 `brief_focus` 特性（`BASE_FEATURES` + `P0_FEATURES`、`get_features()`）、新增 `/hit_test` 快速坐标命中路由并统一使用独立 `ctypes.WinDLL` 句柄；完整保留默认绑定 `127.0.0.1`、回环白名单 `127.0.0.1,::1`、空令牌拒启、`hmac.compare_digest` 恒定时间鉴权及 `/health` 省略 `USERNAME` 安全基线。
+- `bridge/uia_helper.py`：同步增强后台辅助能力并移除硬编码本机用户目录路径（仅读取 `UIA_SERVER_DIR` 与同目录 `server.py`）。
+- `bridge/takeover_guard.py`：改用独立 `ctypes.WinDLL("user32")` / `ctypes.WinDLL("kernel32")` 并将 `SendInput.argtypes` 统一设为 `ctypes.c_void_p`，修复跨模块 `INPUT` 结构体冲突；在注入鼠标移动/点击事件时同步刷新 `_last_pt`，避免误判人工接管。
+- `bridge/test_bridge_p0.py`（新增）、`bridge/test_bridge_v2.py`、`bridge/test_bridge_v3.py`：新增 P0 离线单元测试套件，引入 `_OfflineUser32Proxy` 隔离宿主机前景窗口，并保留共享 CI runner 上的回环 HTTP 耗时宽限（`500ms` when `CI` is set）。
+
 ## 1.4.1 — 2026-12-29
 
 新增 GitHub Actions Windows 离线 CI 工作流（`.github/workflows/ci.yml`），覆盖 Python 3.12 字节编译、bridge v2/v3 离线单测、voice v3 离线单测与 PowerShell 非破坏性单测（共 70 项，其中 2 项外部可选集成用例按环境跳过）。

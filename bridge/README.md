@@ -4,6 +4,7 @@ Optional Python HTTP bridge (stdlib + `ctypes` + Pillow) that exposes interactiv
 
 ## Key Capabilities (v3)
 
+- **Background Input & Low-Disruption Control (`bg_input.py`, v1.5.0)**: Supports `bg_input` and `brief_focus` capabilities (controlled by `UIA_BRIDGE_P0_ENABLED`, enabled by default), plus a fast `/hit_test` route and cross-module-safe `ctypes.WinDLL` / `c_void_p` `SendInput` bindings.
 - **Takeover Guard (`takeover_guard.py`)**: Background `WH_MOUSE_LL` / `WH_KEYBOARD_LL` hooks strictly filtering out injected input (`LLMHF_INJECTED` / `LLKHF_INJECTED`). Any physical mouse movement `>= 12px`, click, `Esc`, or keypress immediately sets `stop_event`, aborts active `/batch` or `/drag_xy` runs (`human_takeover`), and releases all 11 modifier keys.
 - **Privacy Guard (`privacy_guard.py` + `privacy_policy.example.json`)**: Hot-reloads `privacy_policy.json` by `mtime_ns` (falling back to built-in defaults). Blocks single-window inspection/actions targeting excluded password/security windows (`privacy_excluded`), exempts terminals/editors from title-keyword matches, and blacks out overlapping excluded windows on fullscreen `/shot` and `/shot_grid` (`[PRIVACY REDACTED]`, returns `redacted_regions`).
 - **UIA JobObject Isolation (`uia_helper.py`)**: Runs `/dump` by default in a child process attached to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), enforcing `timeout_ms` (`500..15000`, default `3500`) and killing hung child/grandchild trees cleanly (`uia_timeout`). Redacts `IsPassword` elements as `protected: true`, `n: "[PROTECTED]"`.
@@ -42,8 +43,7 @@ Optional Python HTTP bridge (stdlib + `ctypes` + Pillow) that exposes interactiv
 ## Offline Unit Tests
 
 ```powershell
-python .\bridge\test_bridge_v2.py
-python .\bridge\test_bridge_v3.py
+python -B -m unittest discover -s bridge -p "test_*.py" -v
 ```
 
-All core tests run fully offline with mocked UIA/window backends (no live port `8799` required).
+Includes `test_bridge_p0.py`, `test_bridge_v2.py`, and `test_bridge_v3.py`. All core tests run fully offline with mocked UIA/window backends (no live port `8799` required).

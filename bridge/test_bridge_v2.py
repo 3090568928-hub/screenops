@@ -67,25 +67,61 @@ def _make_temp_png(width, height, color=(32, 64, 96)):
     return path
 
 
+class _OfflineUser32Proxy:
+    """Delegates Win32 calls to real user32 while stubbing GetForegroundWindow to hwnd=0."""
+
+    def __init__(self, real_u32, fg_hwnd=0):
+        self._real = real_u32
+        self._fg_hwnd = int(fg_hwnd)
+
+    def GetForegroundWindow(self):
+        return self._fg_hwnd
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _default_offline_window_info(hwnd):
+    return {
+        "hwnd": int(hwnd or 0),
+        "title": "",
+        "pid": 0,
+        "process": "",
+        "rect": [0, 0, 0, 0],
+        "visible": False,
+        "cloaked": False,
+    }
+
+
 class TestBridgeV2(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.hb, cls.fake_uia = _load_bridge_offline(ONLINE_BRIDGE)
 
     def setUp(self):
-        p_info = mock.patch.object(
-            self.hb.privacy_guard,
-            "get_window_info",
-            return_value={
-                "hwnd": 0, "title": "", "pid": 0, "process": "",
-                "rect": [0, 0, 0, 0], "visible": False, "cloaked": False,
-            },
-        )
-        p_enum = mock.patch.object(self.hb.privacy_guard, "enum_visible_windows", return_value=[])
-        p_info.start()
-        p_enum.start()
-        self.addCleanup(p_info.stop)
-        self.addCleanup(p_enum.stop)
+        if hasattr(self.hb, "TAKEOVER"):
+            self.hb.TAKEOVER.resume()
+        if hasattr(self.hb, "EVENT_LOCK") and hasattr(self.hb, "EVENTS"):
+            with self.hb.EVENT_LOCK:
+                self.hb.EVENTS.clear()
+        if hasattr(self.hb, "_set_active"):
+            self.hb._set_active(False)
+
+        self._patchers = [
+            mock.patch.object(self.hb, "user32", _OfflineUser32Proxy(self.hb.user32, fg_hwnd=0)),
+        ]
+        pg_mod = getattr(self.hb, "privacy_guard", None)
+        if pg_mod is not None:
+            self._patchers.extend([
+                mock.patch.object(pg_mod, "get_window_info", side_effect=_default_offline_window_info),
+                mock.patch.object(pg_mod, "enum_visible_windows", return_value=[]),
+            ])
+        for p in self._patchers:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(getattr(self, "_patchers", [])):
+            p.stop()
 
     def test_01_syntax_and_import(self):
         with tempfile.TemporaryDirectory() as td:
@@ -257,11 +293,17 @@ class TestBridgeV2(unittest.TestCase):
         ]
         if hasattr(self.hb, "TAKEOVER"):
             patches.append(mock.patch.object(self.hb.TAKEOVER, "wait_interruptible", side_effect=_fake_wait_int))
+        if hasattr(self.hb, "bg_input"):
+            patches.append(mock.patch.object(
+                self.hb.bg_input,
+                "brief_focus",
+                side_effect=lambda h, **kw: (trace.append(("setfg", h)), {"ok": True, "hwnd": int(h)})[1],
+            ))
         with patches[0], patches[1], patches[2], patches[3]:
-            if len(patches) > 4:
-                with patches[4]:
-                    res = self.hb.batch({"steps": steps, "expect_fg_hwnd": 777, "stop_on_error": True})
-            else:
+            import contextlib
+            with contextlib.ExitStack() as stack:
+                for p in patches[4:]:
+                    stack.enter_context(p)
                 res = self.hb.batch({"steps": steps, "expect_fg_hwnd": 777, "stop_on_error": True})
 
         self.assertTrue(res["ok"])

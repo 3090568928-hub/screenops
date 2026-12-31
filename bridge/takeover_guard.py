@@ -134,8 +134,8 @@ class MSG(ctypes.Structure):
 
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+user32 = ctypes.WinDLL("user32")
+kernel32 = ctypes.WinDLL("kernel32")
 
 
 def _configure_winapi():
@@ -150,7 +150,7 @@ def _configure_winapi():
         user32.GetMessageW.restype = wintypes.BOOL
         user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
         user32.PostThreadMessageW.restype = wintypes.BOOL
-        user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+        user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
         user32.SendInput.restype = wintypes.UINT
         kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
         kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
@@ -337,6 +337,10 @@ class TakeoverGuard:
     def on_low_level_mouse(self, flags, x, y, msg, async_side_effects=False):
         """Pure filter/decision logic for WH_MOUSE_LL events. Returns True if pause fired."""
         if flags & LLMHF_INJECTED:
+            if msg == WM_MOUSEMOVE or msg in MOUSE_DOWN_MSGS:
+                with self._lock:
+                    if self._armed_depth > 0:
+                        self._last_pt = (int(x), int(y))
             return False
         with self._lock:
             if self._armed_depth <= 0:

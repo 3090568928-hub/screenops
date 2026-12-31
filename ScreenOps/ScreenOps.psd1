@@ -1,6 +1,6 @@
 ﻿@{
     RootModule        = 'ScreenOps.psm1'
-    ModuleVersion     = '1.4.0'
+    ModuleVersion     = '1.5.0'
     FileList          = @('ScreenOps.psd1', 'ScreenOps.psm1', 'ScreenOpsNative.cs')
     GUID              = 'b7c1e5a2-4f3d-4a91-9c6e-2d8f0a1b3c4e'
     Author            = '3090568928-hub'
@@ -40,7 +40,7 @@
             Tags       = @('windows', 'automation', 'gui', 'uiautomation', 'ocr', 'rpa', 'screenshot', 'grid', 'batch')
             ProjectUri = 'https://github.com/3090568928-hub/screenops'
             LicenseUri = 'https://github.com/3090568928-hub/screenops/blob/main/LICENSE'
-            ReleaseNotes = '1.4.0 - add pure-stdlib Voice Desktop Control v3 toolkit (voice/: loopback bridge_v3_client, extensible 4-rail safety_guard, bilingual instant_match, and non-focusing auto-hide Win32 Fluent voice_hud) plus offline voice unit test suites and token/detox hardening.'
+            ReleaseNotes = '1.5.0 - add background input (bg_input/brief_focus) backend, fix Win32 SendInput cross-module argtypes conflict, and expand offline P0 unit tests (test_bridge_p0.py).'
         }
     }
 }

@@ -6,7 +6,7 @@
 #>
 
 Set-StrictMode -Off
-$script:ScreenOpsVersion = '1.4.0'
+$script:ScreenOpsVersion = '1.5.0'
 
 # ---------------------------------------------------------------------------
 # Native layer (C#): windows, GDI capture, SendInput, UIA helpers

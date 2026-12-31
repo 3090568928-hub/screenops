@@ -104,6 +104,32 @@ def _is_pid_alive(pid):
         k32.CloseHandle(h)
 
 
+class _OfflineUser32Proxy:
+    """Delegates Win32 calls to real user32 while stubbing GetForegroundWindow to hwnd=0."""
+
+    def __init__(self, real_u32, fg_hwnd=0):
+        self._real = real_u32
+        self._fg_hwnd = int(fg_hwnd)
+
+    def GetForegroundWindow(self):
+        return self._fg_hwnd
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def _default_offline_window_info(hwnd):
+    return {
+        "hwnd": int(hwnd or 0),
+        "title": "",
+        "pid": 0,
+        "process": "",
+        "rect": [0, 0, 0, 0],
+        "visible": False,
+        "cloaked": False,
+    }
+
+
 class TestBridgeV3(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -114,6 +140,17 @@ class TestBridgeV3(unittest.TestCase):
         with self.hb.EVENT_LOCK:
             self.hb.EVENTS.clear()
         self.hb._set_active(False)
+        self._patchers = [
+            mock.patch.object(self.hb, "user32", _OfflineUser32Proxy(self.hb.user32, fg_hwnd=0)),
+            mock.patch.object(self.hb.privacy_guard, "get_window_info", side_effect=_default_offline_window_info),
+            mock.patch.object(self.hb.privacy_guard, "enum_visible_windows", return_value=[]),
+        ]
+        for p in self._patchers:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(getattr(self, "_patchers", [])):
+            p.stop()
 
     def test_01_syntax_compile_bom_and_struct_sizes(self):
         with tempfile.TemporaryDirectory() as td:
@@ -536,10 +573,11 @@ class TestBridgeV3(unittest.TestCase):
 
             p_h = subprocess.run([PYTHON_EXE, FAST_GUI, "health"], env=env, capture_output=True, text=True, encoding="utf-8", check=True)
             h = json.loads(p_h.stdout)
-            self.assertEqual(
-                h["features"],
-                ["batch", "shot_grid", "drag_xy", "takeover_stop", "privacy_guard", "uia_job_isolation", "voice_state_events"],
-            )
+            for _feat in (
+                "batch", "shot_grid", "drag_xy", "takeover_stop",
+                "privacy_guard", "uia_job_isolation", "voice_state_events",
+            ):
+                self.assertIn(_feat, h["features"])
 
             with mock.patch.object(takeover_guard, "release_modifiers", return_value=11):
                 p_stop = subprocess.run([PYTHON_EXE, FAST_GUI, "stop", "--reason", "voice_barge_in"],

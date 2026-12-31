@@ -2,10 +2,11 @@
 # -*- coding: utf-8 -*-
 """Isolated UIA helper subprocess with Windows Job Object timeout enforcement.
 
-Supports two read-only commands via stdin JSON (for Job Object parent runner)
+Supports three commands via stdin JSON (for Job Object parent runner)
 or CLI arguments:
   - dump          : compatible with server.py ui_dump output, plus IsPassword redaction
   - focused_entry : returns foreground window metadata + focused element protected flag
+  - bg_uia_action : STA-isolated UIA Pattern execution without stealing focus
 
 Also provides run_in_job() and run_dump_isolated() using pure ctypes kernel32
 Job Objects (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) so timed-out UIA calls and
@@ -289,6 +290,18 @@ def run_focused_entry_isolated(timeout_ms=DEFAULT_TIMEOUT_MS, python_exe=None):
     return run_in_job([py, helper_path, "--stdin"], {"cmd": "focused_entry", "args": {}}, timeout_ms=t_ms, cwd=HERE)
 
 
+def run_bg_uia_action_isolated(args, timeout_ms=DEFAULT_TIMEOUT_MS, python_exe=None):
+    """Execute background UIA Pattern action inside an isolated Job Object subprocess."""
+    t_ms = clamp_timeout_ms(timeout_ms)
+    py = python_exe or sys.executable
+    helper_path = os.path.abspath(__file__)
+    payload = {"cmd": "bg_uia_action", "args": dict(args or {})}
+    res = run_in_job([py, helper_path, "--stdin"], payload, timeout_ms=t_ms, cwd=HERE)
+    if isinstance(res, dict) and res.get("error") == "uia_timeout":
+        res["hwnd"] = int((args or {}).get("hwnd") or 0)
+    return res
+
+
 # ---------------- Password redaction & read-only commands ----------------
 
 def redact_item_if_password(item, is_password):
@@ -488,6 +501,383 @@ def _cmd_focused_entry(_args):
     }
 
 
+COINIT_APARTMENTTHREADED = 0x2
+GA_ROOT = 2
+
+_UIA_PATTERN_IDS = {
+    "invoke": 10000,
+    "value": 10002,
+    "expand": 10005,
+    "collapse": 10005,
+    "select": 10010,
+    "toggle": 10015,
+}
+
+_UIA_CONTROL_TYPE_BY_NAME = {
+    "button": 50000,
+    "calendar": 50001,
+    "checkbox": 50002,
+    "combobox": 50003,
+    "edit": 50004,
+    "hyperlink": 50005,
+    "image": 50006,
+    "listitem": 50007,
+    "list": 50008,
+    "menu": 50009,
+    "menubar": 50010,
+    "menuitem": 50011,
+    "progressbar": 50012,
+    "radiobutton": 50013,
+    "scrollbar": 50014,
+    "slider": 50015,
+    "spinner": 50016,
+    "statusbar": 50017,
+    "tab": 50018,
+    "tabitem": 50019,
+    "text": 50020,
+    "toolbar": 50021,
+    "tooltip": 50022,
+    "tree": 50023,
+    "treeitem": 50024,
+    "custom": 50025,
+    "group": 50026,
+    "thumb": 50027,
+    "datagrid": 50028,
+    "dataitem": 50029,
+    "document": 50030,
+    "splitbutton": 50031,
+    "window": 50032,
+    "pane": 50033,
+    "header": 50034,
+    "headeritem": 50035,
+    "table": 50036,
+    "titlebar": 50037,
+    "separator": 50038,
+    "semanticzoom": 50039,
+    "appbar": 50040,
+}
+
+
+def _run_in_sta(fn):
+    """Execute fn on a dedicated STA thread using CoInitializeEx(COINIT_APARTMENTTHREADED)."""
+    box = {}
+    ole32 = ctypes.windll.ole32
+
+    def _runner():
+        hr = int(ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED))
+        need_uninit = hr in (0, 1)
+        try:
+            box["result"] = fn()
+        except Exception as exc:
+            box["error"] = exc
+        finally:
+            if need_uninit:
+                try:
+                    ole32.CoUninitialize()
+                except Exception:
+                    pass
+
+    th = threading.Thread(target=_runner, name="uia-helper-sta", daemon=True)
+    th.start()
+    th.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
+def _get_typed_pattern(element, pattern_id, iface_attr, uia_cli=None):
+    raw_pat = element.GetCurrentPattern(int(pattern_id))
+    if not raw_pat:
+        return None
+    if uia_cli is not None and iface_attr and hasattr(raw_pat, "QueryInterface"):
+        iface = getattr(uia_cli, iface_attr, None)
+        if iface is not None:
+            return raw_pat.QueryInterface(iface)
+    return raw_pat
+
+
+def _execute_uia_pattern(element, action="click", text=None, pattern=None, uia_cli=None):
+    """Execute UIA Pattern on element without ever requesting keyboard focus."""
+    if element is None:
+        return {"ok": False, "error": "element_not_found"}
+
+    act_low = str(action or "click").strip().lower()
+    pat_low = str(pattern or "").strip().lower()
+    if pat_low == "selectionitem":
+        pat_low = "select"
+    elif pat_low == "expandcollapse":
+        pat_low = "expand"
+
+    def _try_value():
+        try:
+            vp = _get_typed_pattern(
+                element,
+                getattr(uia_cli, "UIA_ValuePatternId", _UIA_PATTERN_IDS["value"]),
+                "IUIAutomationValuePattern",
+                uia_cli=uia_cli,
+            )
+            if vp is None:
+                return None
+            try:
+                if bool(vp.CurrentIsReadOnly):
+                    return {"ok": False, "error": "value_readonly"}
+            except Exception:
+                pass
+            vp.SetValue("" if text is None else str(text))
+            return {"ok": True, "pattern": "ValuePattern"}
+        except Exception:
+            return None
+
+    def _try_invoke():
+        try:
+            ip = _get_typed_pattern(
+                element,
+                getattr(uia_cli, "UIA_InvokePatternId", _UIA_PATTERN_IDS["invoke"]),
+                "IUIAutomationInvokePattern",
+                uia_cli=uia_cli,
+            )
+            if ip is None:
+                return None
+            ip.Invoke()
+            return {"ok": True, "pattern": "InvokePattern"}
+        except Exception:
+            return None
+
+    def _try_toggle():
+        try:
+            tp = _get_typed_pattern(
+                element,
+                getattr(uia_cli, "UIA_TogglePatternId", _UIA_PATTERN_IDS["toggle"]),
+                "IUIAutomationTogglePattern",
+                uia_cli=uia_cli,
+            )
+            if tp is None:
+                return None
+            tp.Toggle()
+            return {"ok": True, "pattern": "TogglePattern"}
+        except Exception:
+            return None
+
+    def _try_select():
+        try:
+            sp = _get_typed_pattern(
+                element,
+                getattr(uia_cli, "UIA_SelectionItemPatternId", _UIA_PATTERN_IDS["select"]),
+                "IUIAutomationSelectionItemPattern",
+                uia_cli=uia_cli,
+            )
+            if sp is None:
+                return None
+            sp.Select()
+            return {"ok": True, "pattern": "SelectionItemPattern"}
+        except Exception:
+            return None
+
+    def _try_expand(mode="auto"):
+        try:
+            ep = _get_typed_pattern(
+                element,
+                getattr(uia_cli, "UIA_ExpandCollapsePatternId", _UIA_PATTERN_IDS["expand"]),
+                "IUIAutomationExpandCollapsePattern",
+                uia_cli=uia_cli,
+            )
+            if ep is None:
+                return None
+            expanded_val = getattr(uia_cli, "ExpandCollapseState_Expanded", 1)
+            if mode == "collapse":
+                ep.Collapse()
+            elif mode == "expand":
+                ep.Expand()
+            else:
+                try:
+                    cur_state = int(ep.CurrentExpandCollapseState)
+                except Exception:
+                    cur_state = 0
+                if cur_state == expanded_val:
+                    ep.Collapse()
+                else:
+                    ep.Expand()
+            return {"ok": True, "pattern": "ExpandCollapsePattern"}
+        except Exception:
+            return None
+
+    if pat_low == "value" or (not pat_low and (act_low in ("set_value", "value", "text") or text is not None)):
+        res = _try_value()
+        return res if res is not None else {"ok": False, "error": "no_value_pattern"}
+
+    if pat_low:
+        dispatch_map = {
+            "invoke": _try_invoke,
+            "toggle": _try_toggle,
+            "select": _try_select,
+            "expand": lambda: _try_expand("collapse" if act_low == "collapse" else "expand"),
+            "collapse": lambda: _try_expand("collapse"),
+        }
+        fn = dispatch_map.get(pat_low)
+        if fn is None:
+            return {"ok": False, "error": "unknown_pattern", "pattern": pat_low}
+        res = fn()
+        return res if res is not None else {"ok": False, "error": "no_actionable_pattern", "pattern": pat_low}
+
+    if act_low == "collapse":
+        res = _try_expand("collapse")
+        return res if res is not None else {"ok": False, "error": "no_actionable_pattern"}
+    if act_low == "expand":
+        res = _try_expand("expand")
+        return res if res is not None else {"ok": False, "error": "no_actionable_pattern"}
+    if act_low == "toggle":
+        res = _try_toggle()
+        return res if res is not None else {"ok": False, "error": "no_actionable_pattern"}
+    if act_low == "select":
+        res = _try_select()
+        return res if res is not None else {"ok": False, "error": "no_actionable_pattern"}
+
+    for fn in (_try_invoke, _try_toggle, _try_select, lambda: _try_expand("auto")):
+        res = fn()
+        if res is not None:
+            return res
+    return {"ok": False, "error": "no_actionable_pattern"}
+
+
+def _element_belongs_to_hwnd(el, root_pid, target_hwnd):
+    try:
+        el_pid = int(el.CurrentProcessId or 0)
+    except Exception:
+        el_pid = 0
+    if root_pid and el_pid and el_pid != root_pid:
+        return False
+    try:
+        el_hwnd = int(el.CurrentNativeWindowHandle or 0)
+    except Exception:
+        el_hwnd = 0
+    if el_hwnd:
+        if el_hwnd == target_hwnd:
+            return True
+        try:
+            anc = int(user32.GetAncestor(wintypes.HWND(el_hwnd), GA_ROOT) or 0)
+            if anc:
+                return anc == target_hwnd
+        except Exception:
+            pass
+    return bool(root_pid and el_pid == root_pid)
+
+
+def _find_uia_target_element(auto, uia_cli, root_el, hwnd, args):
+    name = args.get("name")
+    automation_id = args.get("automation_id")
+    control_type = args.get("control_type")
+    conds = []
+    if name is not None and str(name) != "":
+        conds.append(auto.CreatePropertyCondition(uia_cli.UIA_NamePropertyId, str(name)))
+    if automation_id is not None and str(automation_id) != "":
+        conds.append(auto.CreatePropertyCondition(uia_cli.UIA_AutomationIdPropertyId, str(automation_id)))
+    if control_type is not None and str(control_type).strip() != "":
+        ct_id = _UIA_CONTROL_TYPE_BY_NAME.get(str(control_type).strip().lower())
+        if ct_id is not None:
+            conds.append(auto.CreatePropertyCondition(uia_cli.UIA_ControlTypePropertyId, int(ct_id)))
+
+    if conds:
+        cond = conds[0]
+        for extra in conds[1:]:
+            cond = auto.CreateAndCondition(cond, extra)
+        found = root_el.FindFirst(uia_cli.TreeScope_Subtree, cond)
+        return found if found else None
+
+    raw_x = args.get("x")
+    raw_y = args.get("y")
+    if raw_x is not None and raw_y is not None:
+        ix, iy = int(raw_x), int(raw_y)
+        try:
+            root_pid = int(root_el.CurrentProcessId or 0)
+        except Exception:
+            root_pid = 0
+        try:
+            el = auto.ElementFromPoint(wintypes.POINT(ix, iy))
+            if el and _element_belongs_to_hwnd(el, root_pid, int(hwnd)):
+                return el
+        except Exception:
+            pass
+
+        # Fallback for occluded background windows: pick smallest bounding rect containing (x, y)
+        try:
+            arr = root_el.FindAll(uia_cli.TreeScope_Subtree, auto.CreateTrueCondition())
+        except Exception:
+            return None
+        if not arr:
+            return None
+        best = None
+        best_area = None
+        count = int(getattr(arr, "Length", 0) or 0)
+        for i in range(count):
+            try:
+                cand = arr.GetElement(i)
+                try:
+                    if bool(cand.CurrentIsOffscreen):
+                        continue
+                except Exception:
+                    pass
+                rect = cand.CurrentBoundingRectangle
+                l, t, r, b = int(rect.left), int(rect.top), int(rect.right), int(rect.bottom)
+                w, h = r - l, b - t
+                if w <= 0 or h <= 0:
+                    continue
+                if l <= ix < r and t <= iy < b:
+                    area = w * h
+                    if best_area is None or area < best_area:
+                        best_area = area
+                        best = cand
+            except Exception:
+                continue
+        return best
+
+    return root_el
+
+
+def _cmd_bg_uia_action(args):
+    hwnd = int((args or {}).get("hwnd") or 0)
+    fg_before = int(user32.GetForegroundWindow() or 0)
+    res = None
+    try:
+        if not hwnd:
+            res = {"ok": False, "error": "need_hwnd"}
+        else:
+            def _work():
+                import comtypes.client
+                from comtypes.gen import UIAutomationClient as uia_cli
+
+                auto = comtypes.client.CreateObject(
+                    uia_cli.CUIAutomation, interface=uia_cli.IUIAutomation
+                )
+                root_el = auto.ElementFromHandle(wintypes.HWND(hwnd))
+                if not root_el:
+                    return {"ok": False, "error": "window_not_found"}
+                target_el = _find_uia_target_element(auto, uia_cli, root_el, hwnd, args or {})
+                if target_el is None:
+                    return {"ok": False, "error": "element_not_found"}
+                return _execute_uia_pattern(
+                    target_el,
+                    action=(args or {}).get("action", "click"),
+                    text=(args or {}).get("text"),
+                    pattern=(args or {}).get("pattern"),
+                    uia_cli=uia_cli,
+                )
+
+            res = _run_in_sta(_work)
+            if not isinstance(res, dict):
+                res = {"ok": False, "error": "uia_action_failed"}
+    except Exception as exc:
+        res = {"ok": False, "error": "uia_action_failed", "detail": repr(exc)}
+    finally:
+        fg_after = int(user32.GetForegroundWindow() or 0)
+
+    out = dict(res)
+    out["hwnd"] = hwnd
+    out["fg_before"] = fg_before
+    out["fg_after"] = fg_after
+    out["fg_unchanged"] = (fg_before == fg_after)
+    return out
+
+
 def _handle_request(req):
     cmd = str((req or {}).get("cmd") or "").strip().lower()
     args = (req or {}).get("args") or {}
@@ -495,6 +885,8 @@ def _handle_request(req):
         return _cmd_dump(args)
     if cmd == "focused_entry":
         return _cmd_focused_entry(args)
+    if cmd == "bg_uia_action":
+        return _cmd_bg_uia_action(args)
     return {"ok": False, "error": "unknown_cmd", "cmd": cmd}
 
 

@@ -10,7 +10,7 @@
 - **零依赖原生能力**：仅依赖 Windows 10/11 自带的 PowerShell 5.1、UIAutomation、GDI、`SendInput`（Unicode 逐字符注入）与 WinRT OCR，不依赖 Python、Node.js 或第三方可执行文件。
 - **真实坐标网格截图（`shot-grid`）**：按 `MaxWidth` 缩放时仍标注物理像素绝对坐标，便于多模态模型精确读屏与定位。
 - **前景守卫原子批处理（`batch`）**：单批支持最多 30 步 GUI 动作（点击、拖拽、滚轮、输入、快捷键等）与 `-dry-run` 预览；每步前校验 `-expect-hwnd` / `-expect-title`，遇弹窗抢焦即刻中止并返回结构化状态。
-- **可选回环 HTTP 桥接（`bridge/`，v1.3.0）与语音控屏（`voice/`，v1.4.0）**：`bridge/` 提供带令牌鉴权、物理键鼠瞬停、隐私窗口打码与 `/stop` `/state` `/events` `/resume` 接口（详见 [bridge/README.md](bridge/README.md)）；`voice/` 提供纯标准库 + Win32 `ctypes` 闭环客户端、四道安全守卫与无焦自动隐身 HUD（详见 [voice/README.md](voice/README.md)）。
+- **可选回环 HTTP 桥接（`bridge/`，v1.5.0）与语音控屏（`voice/`，v1.4.0）**：`bridge/` 提供带令牌鉴权、物理键鼠瞬停、隐私窗口打码、后台输入（`bg_input` / `brief_focus`）、`/hit_test` 与 `/stop` `/state` `/events` `/resume` 接口（详见 [bridge/README.md](bridge/README.md)）；`voice/` 提供纯标准库 + Win32 `ctypes` 闭环客户端、四道安全守卫与无焦自动隐身 HUD（详见 [voice/README.md](voice/README.md)）。
 
 ## 快速开始
 
@@ -94,7 +94,7 @@ screenops wait -text "Done" -timeout 120
 
 ## Optional Components
 
-- **`bridge/` (v1.3.0 HTTP UIA Bridge)**: Authenticated loopback-only (`127.0.0.1,::1`) HTTP control plane with physical input pause, privacy window masking, Win32 JobObject timeouts, and `/stop`, `/state`, `/events`, `/resume` endpoints. See [bridge/README.md](bridge/README.md).
+- **`bridge/` (v1.5.0 HTTP UIA Bridge)**: Authenticated loopback-only (`127.0.0.1,::1`) HTTP control plane with physical input pause, privacy window masking, Win32 JobObject timeouts, background input (`bg_input` / `brief_focus`), `/hit_test`, and `/stop`, `/state`, `/events`, `/resume` endpoints. See [bridge/README.md](bridge/README.md).
 - **`voice/` (v1.4.0 Voice Control Suite)**: Zero-third-party-dep Python stdlib + Win32 `ctypes` client with four safety layers (fullscreen/game quiet mode, 8s confirmation for destructive verbs with hard denial for proxy changes, 3-step/10s execution budget circuit breaker, ASR confidence filter) and a non-activating auto-hiding layered HUD (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED`, never `WS_EX_TOPMOST`). See [voice/README.md](voice/README.md).
 
 ## Requirements & Boundaries
